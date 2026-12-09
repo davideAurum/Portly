@@ -126,7 +126,8 @@ it off again (and removes `PORTLY_REMOTE_PORT`). With a Pages site set too (`-Pa
 other PCs can open that same site and connect it to this Portly (**Use Portly on another PC**).
 
 For another of your PCs, [Adding a PC](setup/add-a-pc.md) is the whole checklist, from the
-install to green Diagnostics.
+install to green Diagnostics. To move Portly's server to a different PC, see
+[Moving the main PC](setup/move-main-pc.md).
 
 Accounts are not copied: the vault is encrypted for this PC's Windows user, so connect them again;
 move layout and settings with **Settings → Import & export** (what it carries:
@@ -337,4 +338,5 @@ for up to 10 minutes after a publish, so hard-refresh (Ctrl+F5) before judging i
 - [Browser-only build](setup/static-build.md) and [Pages site with Portly on this
   PC](setup/pages-local-server.md) — the GitHub Pages site and pairing it with Portly.
 - [Adding a PC](setup/add-a-pc.md) — the checklist for putting Portly on another of your PCs.
+- [Moving the main PC](setup/move-main-pc.md) — moving Portly's server to another PC, such as one that stays on.
 - [Architecture](ARCHITECTURE.md) — how Portly is built and why.

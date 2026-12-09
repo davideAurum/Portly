@@ -180,6 +180,11 @@ What is different on a phone:
 Never use Tailscale Funnel to reach Portly from a phone away from home: Tailscale on the phone
 already reaches the main PC from anywhere, through your tailnet.
 
+## Moving the main PC
+
+To make a different PC the main PC, for example one that stays on, see
+[Moving the main PC](move-main-pc.md). Every other PC then connects again, to the new address.
+
 ## Removing a PC
 
 - On the main PC: Settings → Devices → **Remove** next to the PC. Its next request is refused and
