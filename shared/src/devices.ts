@@ -69,6 +69,15 @@ export const DEVICE_SCOPES = ['full', 'reporter'] as const;
 export const DeviceScopeSchema = z.enum(DEVICE_SCOPES);
 export type DeviceScope = z.output<typeof DeviceScopeSchema>;
 
+/**
+ * How a device got in: approved on the main PC (`main-pc`), or approved by itself because Tailscale
+ * Serve named the owner's login (`tailscale`, with `PORTLY_REMOTE_LOGIN` set; ARCHITECTURE §20,
+ * docs/design/one-sign-in.md).
+ */
+export const DEVICE_APPROVALS = ['main-pc', 'tailscale'] as const;
+export const DeviceApprovalSchema = z.enum(DEVICE_APPROVALS);
+export type DeviceApproval = z.output<typeof DeviceApprovalSchema>;
+
 /** `POST /api/devices/requests {label, scope?}`: a PC sends no scope, a helper app asks for `reporter`. */
 export const DeviceRequestCreateSchema = z.object({ label: DeviceLabelSchema, scope: DeviceScopeSchema.default('full') }).strict();
 export type DeviceRequestCreate = z.output<typeof DeviceRequestCreateSchema>;
@@ -129,6 +138,8 @@ export const DeviceSummarySchema = z
     browser: z.string().max(200),
     /** Absent from a server older than this field: those have full devices only. */
     scope: DeviceScopeSchema.default('full'),
+    /** Absent from a server older than this field: those approve on the main PC only. */
+    approvedVia: DeviceApprovalSchema.default('main-pc'),
     createdAt: IsoDateTime,
     lastUsedAt: IsoDateTime.nullable(),
     /** The device whose cookie this request carries. */
@@ -156,6 +167,11 @@ export const DevicesResponseSchema = z
   .object({
     /** `PORTLY_REMOTE_ORIGIN`, or null when other PCs cannot connect. */
     remoteOrigin: z.string().nullable(),
+    /**
+     * True when `PORTLY_REMOTE_LOGIN` is set: the owner's own Tailscale devices connect without
+     * approval. The login itself is never sent. Absent from an older server: false.
+     */
+    tailscaleSignIn: z.boolean().default(false),
     devices: z.array(DeviceSummarySchema),
     requests: z.array(DeviceRequestSummarySchema),
   })

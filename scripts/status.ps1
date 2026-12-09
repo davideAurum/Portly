@@ -298,6 +298,17 @@ function Invoke-Status {
             'not set (PORTLY_REMOTE_ORIGIN: this PC only; setup.ps1 -RemoteOrigin lets your other PCs in, docs\setup\other-pcs.md)'
         }
         Write-PtField 'Other PCs' $remoteText
+        # Tailscale sign-in (PORTLY_REMOTE_LOGIN): said only when the remote address is set, and
+        # without the login itself (a user name).
+        if ($remoteOrigin) {
+            $remoteLogin = Get-PtEnvValue -Name 'PORTLY_REMOTE_LOGIN' -Scope Task
+            $loginText = if ($remoteLogin) {
+                'on (PORTLY_REMOTE_LOGIN): devices signed in to Tailscale as you connect without approval'
+            } else {
+                'off (PORTLY_REMOTE_LOGIN not set): every device waits for approval in Settings -> Devices'
+            }
+            Write-PtField 'Tailscale login' $loginText
+        }
     }
 
     if ($LogLines -gt 0) {

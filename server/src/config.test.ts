@@ -334,3 +334,41 @@ describe('loadConfig: PORTLY_REMOTE_ORIGIN', () => {
     }
   });
 });
+
+describe('loadConfig: PORTLY_REMOTE_LOGIN', () => {
+  const remote = { ...base, PORTLY_REMOTE_ORIGIN: 'https://pc.tailnet.ts.net' };
+
+  it('is off by default (unset or blank)', () => {
+    for (const env of [{}, { PORTLY_REMOTE_LOGIN: '' }, { PORTLY_REMOTE_LOGIN: '  ' }]) {
+      expect(loadConfig({ ...remote, ...env }).remoteLogin).toBeNull();
+    }
+    expect(loadConfig({ ...base }).remoteLogin).toBeNull();
+  });
+
+  it.each([
+    ['you@example.com', 'you@example.com'],
+    [' You@Example.COM ', 'you@example.com'],
+    ['someone@github', 'someone@github'],
+  ])('accepts %s', (raw, login) => {
+    expect(loadConfig({ ...remote, PORTLY_REMOTE_LOGIN: raw }).remoteLogin).toBe(login);
+  });
+
+  it.each([['you'], ['@example.com'], ['you@'], ['you@a@b'], ['you @example.com'], ['a@b, c@d'], [`${'x'.repeat(250)}@example.com`]])(
+    'rejects %s without echoing it',
+    (raw) => {
+      let message = '';
+      try {
+        loadConfig({ ...remote, PORTLY_REMOTE_LOGIN: raw });
+      } catch (err) {
+        expect(err).toBeInstanceOf(ConfigError);
+        message = (err as Error).message;
+      }
+      // The fixed text only: the value itself is never part of it.
+      expect(message).toBe('PORTLY_REMOTE_LOGIN must be one Tailscale login like you@example.com');
+    },
+  );
+
+  it('needs PORTLY_REMOTE_ORIGIN', () => {
+    expect(() => loadConfig({ ...base, PORTLY_REMOTE_LOGIN: 'you@example.com' })).toThrow(/needs PORTLY_REMOTE_ORIGIN/);
+  });
+});

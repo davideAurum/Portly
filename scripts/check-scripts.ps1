@@ -27,11 +27,11 @@
        scripts\tests\schtasks-stub.mjs (so the real task is never run).
     4. Runs the native host's node tests (node scripts\check-native-host.mjs).
     5. Runs install-autostart.ps1 -DryRun (both modes), uninstall-autostart.ps1 -DryRun,
-       status.ps1, a start.ps1 argument error, setup.ps1 -DryRun -PagesUrl and -RemoteOrigin, a
-       copy of setup.ps1 -DryRun on this checkout (it says it does not update it), update.ps1
-       -DryRun (a checkout with uncommitted changes is refused unless -AllowDirty), try-branch.ps1
-       -DryRun, the portly command, install-cli.ps1 -DryRun, get-extension.ps1 (into a temporary
-       folder, from a zip made there) and publish-static.ps1 -DryRun (against
+       status.ps1, a start.ps1 argument error, setup.ps1 -DryRun -PagesUrl, -RemoteOrigin and
+       -RemoteLogin, a copy of setup.ps1 -DryRun on this checkout (it says it does not update it),
+       update.ps1 -DryRun (a checkout with uncommitted changes is refused unless -AllowDirty),
+       try-branch.ps1 -DryRun, the portly command, install-cli.ps1 -DryRun, get-extension.ps1 (into
+       a temporary folder, from a zip made there) and publish-static.ps1 -DryRun (against
        throwaway repositories in a temporary folder: clones level with, behind, ahead of and
        diverged from their origin, and one whose origin cannot be fetched) in child processes of
        Windows PowerShell 5.1 and PowerShell 7 (when installed), and verifies that the scheduled
@@ -1594,8 +1594,8 @@ try {
                 $remoteDry.Text.Contains('tailscale serve --bg 5758') -and
                 $remoteDry.Text.Contains('Dry run finished; nothing was changed.')) -Detail $remoteDry.Text
             $remoteOff = & $run 'setup.ps1' ($remoteArgs + @('off'))
-            Assert-That -Name 'setup.ps1 -DryRun -RemoteOrigin off says it removes both variables' -Condition (
-                $remoteOff.ExitCode -eq 0 -and $remoteOff.Text.Contains('removing the user environment variables PORTLY_REMOTE_ORIGIN and PORTLY_REMOTE_PORT')) -Detail $remoteOff.Text
+            Assert-That -Name 'setup.ps1 -DryRun -RemoteOrigin off says it removes the three variables' -Condition (
+                $remoteOff.ExitCode -eq 0 -and $remoteOff.Text.Contains('removing the user environment variables PORTLY_REMOTE_ORIGIN, PORTLY_REMOTE_PORT and PORTLY_REMOTE_LOGIN')) -Detail $remoteOff.Text
             foreach ($badRemote in @('http://pc.tailnet.ts.net', 'pc.tailnet.ts.net', 'https://pc.tailnet.ts.net/portly', 'https://pc.tailnet.ts.net/?x=1', 'https://user:pw@pc.tailnet.ts.net')) {
                 $remoteBad = & $run 'setup.ps1' ($remoteArgs + @($badRemote))
                 Assert-That -Name "setup.ps1 refuses -RemoteOrigin '$badRemote' before installing anything" -Condition (
@@ -1604,6 +1604,30 @@ try {
             }
             Assert-That -Name 'setup.ps1 -DryRun left the user environment variable PORTLY_REMOTE_ORIGIN alone' -Condition (
                 [System.Environment]::GetEnvironmentVariable('PORTLY_REMOTE_ORIGIN', 'User') -ceq $remoteBefore)
+
+            # setup.ps1 -DryRun -RemoteLogin (Tailscale sign-in): checked, never echoed, only printed.
+            $loginArgs = @('-DryRun', '-NoBrowser', '-SkipAutostart', '-SkipCli', '-RemoteOrigin', 'https://pc.tailnet.ts.net', '-RemoteLogin')
+            $loginBefore = [System.Environment]::GetEnvironmentVariable('PORTLY_REMOTE_LOGIN', 'User')
+            $loginDry = & $run 'setup.ps1' ($loginArgs + @('Someone@Example.test'))
+            Assert-That -Name 'setup.ps1 -DryRun -RemoteLogin says it sets the variable, without the login, and changes nothing' -Condition (
+                $loginDry.ExitCode -eq 0 -and $loginDry.Text.Contains('PORTLY_REMOTE_LOGIN to your Tailscale login') -and
+                -not $loginDry.Text.ToLowerInvariant().Contains('someone@example.test') -and
+                $loginDry.Text.Contains('Dry run finished; nothing was changed.')) -Detail $loginDry.Text
+            $loginOff = & $run 'setup.ps1' ($loginArgs + @('off'))
+            Assert-That -Name 'setup.ps1 -DryRun -RemoteLogin off says it removes the variable' -Condition (
+                $loginOff.ExitCode -eq 0 -and $loginOff.Text.Contains('Tailscale sign-in off: removing the user environment variable PORTLY_REMOTE_LOGIN')) -Detail $loginOff.Text
+            foreach ($badLogin in @('someone', 'someone@a@b', 'some one@example.test', '@example.test')) {
+                $loginBad = & $run 'setup.ps1' ($loginArgs + @($badLogin))
+                Assert-That -Name "setup.ps1 refuses -RemoteLogin '$badLogin' before installing anything" -Condition (
+                    $loginBad.ExitCode -eq 1 -and $loginBad.Text.Contains('-RemoteLogin must be') -and
+                    -not $loginBad.Text.Contains('Installing dependencies')) -Detail $loginBad.Text
+            }
+            $loginNoOrigin = & $run 'setup.ps1' @('-DryRun', '-NoBrowser', '-SkipAutostart', '-SkipCli', '-RemoteOrigin', 'off', '-RemoteLogin', 'someone@example.test')
+            Assert-That -Name 'setup.ps1 refuses -RemoteLogin without the address other PCs use' -Condition (
+                $loginNoOrigin.ExitCode -eq 1 -and $loginNoOrigin.Text.Contains('-RemoteLogin needs the address other PCs use') -and
+                -not $loginNoOrigin.Text.Contains('removing the user environment variables')) -Detail $loginNoOrigin.Text
+            Assert-That -Name 'setup.ps1 -DryRun left the user environment variable PORTLY_REMOTE_LOGIN alone' -Condition (
+                [System.Environment]::GetEnvironmentVariable('PORTLY_REMOTE_LOGIN', 'User') -ceq $loginBefore)
 
             # A copy of setup.ps1 (as irm | iex runs it) pointed at an existing checkout says it
             # does not update that checkout, and how to.

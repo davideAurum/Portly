@@ -73,6 +73,14 @@ export interface Config {
   remotePort: number | null;
   /** Host headers accepted on the remote port: {@link remoteHost} and the loopback forms of {@link remotePort}. */
   remoteHosts: ReadonlySet<string>;
+  /**
+   * The Tailscale login whose devices connect without approval (`PORTLY_REMOTE_LOGIN`, lower case,
+   * e.g. `you@example.com`), or null. Only with {@link remoteOrigin}: a connect request on the
+   * remote port whose `Tailscale-User-Login` header (written by Tailscale Serve, which replaces a
+   * forged one) equals it is approved by itself (§20, docs/design/one-sign-in.md). Opt-in, because
+   * another reverse proxy may pass a forged header through.
+   */
+  remoteLogin: string | null;
   /** redirect_uri sent to each provider (token exchange must use the same value). */
   redirectUris: Readonly<Record<OAuthProvider, string>>;
   /** Redirect URI to register with each provider (Entra ignores the port for localhost). */
@@ -237,6 +245,22 @@ function parseRemoteOrigin(
   return { remoteOrigin: url.origin, remoteHost: host };
 }
 
+/** A Tailscale login as Serve writes it (`name@domain`, or `name@github`): one token with one `@`. */
+const REMOTE_LOGIN_REGEX = /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u;
+const REMOTE_LOGIN_MAX = 254;
+
+/** `PORTLY_REMOTE_LOGIN`: the Tailscale login whose devices need no approval; needs `PORTLY_REMOTE_ORIGIN`. */
+function parseRemoteLogin(raw: string | undefined, remoteOrigin: string | null): string | null {
+  const value = raw?.trim() ?? '';
+  if (value === '') return null;
+  if (remoteOrigin === null) throw new ConfigError('PORTLY_REMOTE_LOGIN needs PORTLY_REMOTE_ORIGIN (the address other PCs use)');
+  // Never echoed: the value is a user name (section 17).
+  if (value.length > REMOTE_LOGIN_MAX || !REMOTE_LOGIN_REGEX.test(value)) {
+    throw new ConfigError('PORTLY_REMOTE_LOGIN must be one Tailscale login like you@example.com');
+  }
+  return value.toLowerCase();
+}
+
 export interface StartupWarning {
   message: string;
   fields: Record<string, string>;
@@ -366,6 +390,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     remoteHosts.add(hostHeaderFor('127.0.0.1', remotePort));
     remoteHosts.add(hostHeaderFor('::1', remotePort));
   }
+  const remoteLogin = parseRemoteLogin(env.PORTLY_REMOTE_LOGIN, remoteOrigin);
 
   const redirectUris = {
     google: `${origin}/api/oauth/google/callback`,
@@ -397,6 +422,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     remoteHost,
     remotePort,
     remoteHosts,
+    remoteLogin,
     redirectUris: Object.freeze({ ...redirectUris }),
     registrationRedirectUris: Object.freeze({ google: redirectUris.google, microsoft: microsoftRegistration, spotify: redirectUris.spotify }),
     logLevel,

@@ -167,7 +167,8 @@ every PC; what needs the main PC itself stays there: signing in to Google or Mic
 importing browser bookmarks, approving PCs and paired browsers, the OAuth client settings and the diagnostics report.
 With a Pages site, every PC opens the same address: on another PC the site connects to the main PC's Portly once
 (**Use Portly on another PC**, with the Tailscale address typed once per browser). Set-up:
-[docs/setup/other-pcs.md](docs/setup/other-pcs.md) (`setup.ps1 -RemoteOrigin`, or `PORTLY_REMOTE_ORIGIN` by hand).
+[docs/setup/other-pcs.md](docs/setup/other-pcs.md) (`setup.ps1 -RemoteOrigin`, or `PORTLY_REMOTE_ORIGIN` by hand). With `-RemoteLogin` (`PORTLY_REMOTE_LOGIN`),
+your own Tailscale devices connect without being approved one by one.
 
 ## Repository layout
 

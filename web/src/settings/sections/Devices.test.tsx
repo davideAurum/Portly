@@ -18,9 +18,10 @@ const NOW = Date.now();
 function devices(overrides: Partial<DevicesResponse> = {}): DevicesResponse {
   return {
     remoteOrigin: 'https://pc.tailnet.example',
+    tailscaleSignIn: false,
     devices: [
-      { id: 'd1', label: 'Laptop', browser: 'Edge on Windows', scope: 'full', createdAt: new Date(NOW - 86_400_000).toISOString(), lastUsedAt: new Date(NOW - 60_000).toISOString(), current: false },
-      { id: 'd2', label: 'Desk', browser: 'Chrome on Windows', scope: 'full', createdAt: new Date(NOW - 3_600_000).toISOString(), lastUsedAt: null, current: true },
+      { id: 'd1', label: 'Laptop', browser: 'Edge on Windows', scope: 'full', approvedVia: 'main-pc', createdAt: new Date(NOW - 86_400_000).toISOString(), lastUsedAt: new Date(NOW - 60_000).toISOString(), current: false },
+      { id: 'd2', label: 'Desk', browser: 'Chrome on Windows', scope: 'full', approvedVia: 'main-pc', createdAt: new Date(NOW - 3_600_000).toISOString(), lastUsedAt: null, current: true },
     ],
     requests: [
       { id: 'r1', code: 'K7Q-4MP', label: 'Tablet', browser: 'Safari on iOS', scope: 'full', createdAt: new Date(NOW - 30_000).toISOString(), expiresAt: new Date(NOW + 570_000).toISOString() },
@@ -59,9 +60,29 @@ describe('Devices settings', () => {
     await waitFor(() => expect(t.requestsTo('GET /api/devices').length).toBeGreaterThanOrEqual(2));
   });
 
+  it('says when Tailscale sign-in is on and marks the PCs that got in that way', async () => {
+    const [laptop, desk] = devices().devices;
+    if (laptop === undefined || desk === undefined) throw new Error('fixture');
+    renderWithProviders(<DevicesSettings />, {
+      apiMocks: { 'GET /api/devices': () => devices({ tailscaleSignIn: true, devices: [{ ...laptop, approvedVia: 'tailscale' }, desk] }) },
+    });
+    expect(await screen.findByText(/Tailscale sign-in is on/)).toBeInTheDocument();
+    const connected = screen.getByRole('list', { name: 'Connected PCs' });
+    const [first, second] = within(connected).getAllByRole('listitem');
+    expect(within(first!).getByText('Signed in with Tailscale')).toBeInTheDocument();
+    expect(within(second!).queryByText('Signed in with Tailscale')).not.toBeInTheDocument();
+  });
+
+  it('says nothing about Tailscale sign-in while it is off', async () => {
+    renderWithProviders(<DevicesSettings />, { apiMocks: { 'GET /api/devices': () => devices() } });
+    await screen.findByText('Tablet');
+    expect(screen.queryByText(/Tailscale sign-in is on/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Signed in with Tailscale')).not.toBeInTheDocument();
+  });
+
   describe('phones', () => {
     const phoneRequest = { id: 'r2', code: 'P4X-9TW', label: 'Test phone', browser: 'Unknown browser', scope: 'reporter' as const, createdAt: new Date(NOW - 30_000).toISOString(), expiresAt: new Date(NOW + 570_000).toISOString() };
-    const phone = { id: 'd3', label: 'Test phone', browser: 'Unknown browser', scope: 'reporter' as const, createdAt: new Date(NOW - 86_400_000).toISOString(), lastUsedAt: new Date(NOW - 60_000).toISOString(), current: false };
+    const phone = { id: 'd3', label: 'Test phone', browser: 'Unknown browser', scope: 'reporter' as const, approvedVia: 'main-pc' as const, createdAt: new Date(NOW - 86_400_000).toISOString(), lastUsedAt: new Date(NOW - 60_000).toISOString(), current: false };
 
     it('says plainly what a phone asking to connect could do, and approves it like any other', async () => {
       const user = userEvent.setup();

@@ -122,7 +122,9 @@ first run `tailscale serve --bg 5758` on this PC (it prints the address, like
 `https://<pc>.<tailnet>.ts.net`), then add `-RemoteOrigin <that address>`: setup saves it as
 `PORTLY_REMOTE_ORIGIN` before it starts Portly, which then also listens for the proxy on the port
 after its own (`5758`). Approve each PC once in **Settings → Devices**. `-RemoteOrigin off` turns
-it off again (and removes `PORTLY_REMOTE_PORT`). With a Pages site set too (`-PagesUrl`), the
+it off again (and removes `PORTLY_REMOTE_PORT`). Add `-RemoteLogin <your Tailscale login>` to let
+your own Tailscale devices in without approving them ([Signing in with
+Tailscale](setup/other-pcs.md#signing-in-with-tailscale-no-approving)). With a Pages site set too (`-PagesUrl`), the
 other PCs can open that same site and connect it to this Portly (**Use Portly on another PC**).
 
 For another of your PCs, [Adding a PC](setup/add-a-pc.md) is the whole checklist, from the
@@ -235,6 +237,7 @@ environment variables so autostart sees them too):
 | `PORTLY_PAGES_URL` | *(unset: off)* | Your Portly Pages site's address, e.g. `https://<user>.github.io/`. Browsers paired with Portly may then use it from that site ([Pages site with Portly on this PC](setup/pages-local-server.md)). |
 | `PORTLY_REMOTE_ORIGIN` | *(unset: off)* | The HTTPS address your other PCs use, given by a reverse proxy on this PC such as Tailscale Serve, e.g. `https://<pc>.<tailnet>.ts.net`. Each PC is approved once in **Settings → Devices** ([Using Portly from your other PCs](setup/other-pcs.md)). Portly still listens only on this PC. |
 | `PORTLY_REMOTE_PORT` | `<port> + 1` | The loopback port that proxy forwards to (only with `PORTLY_REMOTE_ORIGIN`). |
+| `PORTLY_REMOTE_LOGIN` | *(unset: off)* | Your Tailscale login, e.g. `you@example.com` (only with `PORTLY_REMOTE_ORIGIN`, and only behind Tailscale Serve). A device signed in to Tailscale as you connects without approval ([Signing in with Tailscale](setup/other-pcs.md#signing-in-with-tailscale-no-approving)). |
 | `PORTLY_LOG_LEVEL` | `info` | How much the log keeps normally: `debug`, `info` or `warn`. For a while, **Settings → Diagnostics** can switch to Verbose instead ([Diagnostics page and logs](setup/troubleshooting.md#diagnostics-page-and-logs)). |
 | `PORTLY_PAGES_REPO` | *(unset)* | Your local clone of the public Pages repository. In a checkout, `portly update` publishes the Pages site there. `install-cli.ps1 -PublicRepoPath` sets it. |
 

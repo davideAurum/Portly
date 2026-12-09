@@ -166,7 +166,9 @@ namespaces or parameter properties (use `as const` objects). Type-only imports u
   a bare `https:` origin (or `http:` on a loopback host, with a startup warning), no credentials, path, query or
   fragment, neither one of the server's own hosts nor the Pages origin; `PORTLY_REMOTE_PORT` (default `<port> + 1`;
   only with the remote origin; must differ from the main and dev ports) → `remotePort` and `remoteHosts` (the remote
-  host and the loopback forms of that port). Never part of `allowedHosts`/`allowedOrigins`.
+  host and the loopback forms of that port). Never part of `allowedHosts`/`allowedOrigins`. `PORTLY_REMOTE_LOGIN`
+  (unset = Tailscale sign-in off; only with the remote origin) → `remoteLogin`: one Tailscale login (`name@domain`,
+  no spaces, at most 254 characters), lower-cased; the error never echoes it.
 - **Listeners:** one `serve({fetch: app.fetch, hostname, port})` per bind address, on `PORTLY_PORT` and, with a
   remote origin, on `PORTLY_REMOTE_PORT` too (both probed first; the remote listener is loopback like the main one).
   `EADDRINUSE` on any → log and `process.exit(3)` (EXIT_ALREADY_RUNNING). `EADDRNOTAVAIL`/`EAFNOSUPPORT` on `::1` →
@@ -348,7 +350,12 @@ risk in this section first.
 page or the paired Pages site; its device cookie) may call the routes declared `paired()` through the remote port, as
 a paired browser may. Each
 approved PC is fully trusted, like a paired browser: a stolen PC has that access until it is removed in Settings →
-Devices (a 30-day idle expiry bounds a forgotten one; a passkey second factor is a later item). The exception is a
+Devices (a 30-day idle expiry bounds a forgotten one; a passkey second factor is a later item). With Tailscale sign-in on
+(`PORTLY_REMOTE_LOGIN`, §20) no person approves a device of the owner's own tailnet login: any browser on a device
+signed in to Tailscale as the owner gets in, a lost one too until it leaves the tailnet (the Tailscale admin console,
+or its key expiry) or is removed here; and a script on the Pages origin (the accepted risk above) running in a browser on
+such a device could connect it without a click on this PC. It is off by default, Settings → Devices marks each device
+that came in that way, and it must stay off behind any proxy but Tailscale Serve. The exception is a
 helper app on a phone, which holds a long-lived secret and gets lost: it is a device of scope `reporter`, which may only
 report what is playing and disconnect itself (§4.2, §20). Mitigations: nothing
 opens a LAN socket (the proxy is the user's own, documented as Tailscale Serve inside the tailnet, never Funnel); what
@@ -756,6 +763,10 @@ take, and rolled back unless `PRAGMA foreign_key_check` finds nothing. Any other
 
 `008_device_scope.sql`: `scope` on `devices` and `device_requests`, `full` (the default, so every existing PC stays as
 it is) or `reporter` (§20). The store reads any other value as `reporter`, the narrowest.
+
+`009_device_approved_via.sql`: `approved_via` on `devices` and `device_requests`, `main-pc` (the default, so every
+existing PC stays as it is) or `tailscale` (approved by itself, §20). The store reads any other value as `main-pc`,
+which grants nothing extra.
 
 ---
 
@@ -2498,8 +2509,18 @@ route, removing other devices, approving and denying requests, and the diagnosti
 stay open, as for the Pages site: scrubbed and home-directory-masked). `/api/about` and the diagnostics summary blank
 the paths. A device on Portly's own page, with its cookie, may also start an update, which the Pages site may not on
 any PC (§4.1). The later items (design phase 4): the extension's server address, OAuth sign-in from other PCs, a passkey
-second factor, an optional `Tailscale-User-Login` identity check as defence in depth (the real check with a second
-device showed Serve replaces a forged one from inside the tailnet; any other proxy may pass it through).
+second factor.
+
+**Tailscale sign-in** (`PORTLY_REMOTE_LOGIN`, opt-in; ROADMAP B.11, `docs/design/one-sign-in.md`). With it set, a
+`POST /api/devices/requests` whose `Tailscale-User-Login` header, trimmed and lower-cased, equals the configured login is
+approved at once (`approvedVia: 'tailscale'`, kept on the request and the device), and the other PC's first poll connects
+it as usual. A missing header (Serve names no user for a tagged device), another login, or the header sent twice (joined
+with a comma) leaves the request waiting for approval on the main PC. The header is trusted because the remote port is
+loopback only, so another device reaches it only through Serve, which replaces a forged copy (B.5, four of four);
+the main port still refuses every `Tailscale-User-*` header (`proxied_local_host`); behind another proxy the setting
+must stay off. The rate limit still applies (a fourth request while three wait is refused). `GET /api/devices` says
+`tailscaleSignIn` (never the login), and each device its `approvedVia`; Settings → Devices shows "Signed in with
+Tailscale". The login is never logged (§17). What it costs is in §4.1.
 
 **A limited device: the phone helper** (`docs/design/phone-now-playing.md`). A device has a scope. `full` is everything
 above, and every PC is one. `reporter` is a helper app on a phone: it asks with

@@ -1887,6 +1887,25 @@ Items:
   *Done when:* 0.2.0-alpha.9 is published at `/portly/`, the main PC and dg-surfacepro work there
   without pairing or approving again, and a New Tab on dg-surfacepro opens the site.
   *Status:* decided 2026-11-16; nothing built.
+- **B.11 One sign-in, and the same Portly in every browser** (M; the owner's call of 2026-12-09):
+  settings drift between PCs and browsers mainly because a connected page falls back to its
+  browser's own copy when the main PC stops answering. Phase 1 (S): your Tailscale sign-in is
+  the Portly sign-in. With the opt-in `PORTLY_REMOTE_LOGIN`, a connect request whose
+  `Tailscale-User-Login` (written by Serve, B.5) matches is approved by itself and still listed in
+  Settings -> Devices. Phase 2 (M): the main PC is the only store for a connected or paired browser.
+  When the main PC is away, the page shows the last view read-only instead of the browser's own
+  copy, and the per-browser settings (frosted glass, Wikipedia suggestions, weather location,
+  notes drafts) move to the server. Not now: a passkey (B.6), signing in with Google, Microsoft or
+  GitHub, and Cloudflare (parked: *Portly on PCs without Tailscale*). Design and open questions:
+  [design/one-sign-in.md](design/one-sign-in.md).
+
+  *Done when:* a new browser on another PC gets in with no approval on the main PC, and one on a
+  tagged Tailscale device still waits; with the main PC stopped, another PC's open page shows the
+  last view and recovers by itself; every browser shows the same settings. *Status:* decided
+  2026-12-09. Phase 1 built the same day (`PORTLY_REMOTE_LOGIN`, `setup.ps1 -RemoteLogin`, the
+  "Signed in with Tailscale" marker; ARCHITECTURE §4.1 and §20, docs/setup/other-pcs.md) and tested
+  with fakes and dry runs only (the row in the table below); not yet released. Phase 2 not built.
+  Two questions wait for the owner before phase 2 (the design's last section).
 
 ## Checks never run for real
 
@@ -1896,6 +1915,7 @@ date and the outcome once a row has been run for real.
 
 | Check | From | Planned in | Result |
 | --- | --- | --- | --- |
+| Tailscale sign-in (B.11 phase 1) on a real tailnet: Serve's `Tailscale-User-Login` matching `PORTLY_REMOTE_LOGIN` so a new browser on another PC connects with no approval (through the Pages site and the Tailscale address), a request from a tagged device still waiting, the "Signed in with Tailscale" marker on the main PC, and `portly status --full` showing "Tailscale login"; only route tests with headers set by hand, the web tests, `setup.ps1 -DryRun -RemoteLogin` and `check-scripts.ps1` ran | B.11 phase 1, 2026-12-09 | the owner, after a release with it is installed on the main PC and the variable is set | not yet |
 | The whole [Moving the main PC](setup/move-main-pc.md) guide on real PCs: the Logon-mode install with a Pages site, import, reconnecting accounts with the same client settings, `PORTLY_REMOTE_ORIGIN` set by hand in a release install, Serve on the new PC, the old PC turned into another PC, and Autologon bringing Portly back after a restart; written from the other guides and the scripts, nothing run | this change, 2026-12-08 | the owner's move to a new main PC | 2026-12-08, desktop to a Windows 11 Pro mini PC over Remote Desktop. Seen in command output: the Logon-mode release install (0.2.0-alpha.11) with the Pages site, `portly status`, Serve and `PORTLY_REMOTE_ORIGIN` by hand (`portly status --full` shows Other PCs), and on the old PC the autostart (the Updater task needed an administrator window), Serve, variable and `portly` command removed and nothing left running. Reported by the owner: extension and pairing, import, every account reconnected with the same client settings, Diagnostics green, the old PC and every other device connected to the new one. The guide is corrected from this run. Not checked: Autologon and Logon mode bringing Portly back after a restart, Portly surviving a Remote Desktop disconnect, the cause of *'portly' is not recognized* (assumed: a terminal opened before the install), and what the old PC's Pages footer says before it connects |
 | The new main PC after a restart: Autologon signs in and the Logon-mode task brings Portly back with no one at the PC, other PCs reconnect by themselves, and Portly keeps running after a Remote Desktop session is disconnected | the move-main-pc fixes, 2026-12-08 | the first Windows Update restart of the mini PC | not yet |
 | The Flights widget against the real AeroAPI: saving a key (the free `/account/usage` check), a real flight's answer mapped right (times, gates, phase, progress, the flight picked for the local date), the status codes for a refused key and a rate limit (the spec documents none), the spend for one tracked flight, and calendar detection on real airline events; the look in light and dark and at narrow widths. Only fixtures shaped from the OpenAPI spec 4.17.1 and component tests ran | this commit, 2026-11-16 | the owner's first AeroAPI key | not yet |
@@ -2118,6 +2138,19 @@ date and the outcome once a row has been run for real.
   HTTPS proxy on the main PC), the two login questions are answered in design/multi-pc.md, and the
   `Tailscale-User-Login` probe is B.5. The later items (the extension's server address, OAuth from
   other PCs, a passkey second factor, the identity-header check) are B.6.
+- **Portly on PCs without Tailscale (Cloudflare Tunnel with Cloudflare Access).** Some PCs the owner
+  may want Portly on can't run Tailscale (managed work PCs, remote desktops); recorded 2026-12-09
+  for when that matters. The idea is older: Homebase's hosting review of 2026-10-07 planned a
+  Cloudflare Tunnel with Access as the login wall (free for one person, nothing to install), and
+  Track B chose Tailscale Serve instead. What it would take: a domain on Cloudflare, `cloudflared`
+  as a service on the main PC, and the server checking Access's signed header
+  (`Cf-Access-Jwt-Assertion`, keys fetched through `safe-fetch`, verified with `node:crypto`, no
+  new dependency) with device approval kept as a second lock. Why not now: Portly would be on the
+  public internet with one gate in front (the reason Funnel is ruled out, §4 and §20); Cloudflare
+  ends TLS and would see mail and calendar data in clear; Access cookies belong to the tunnel's
+  domain, so those PCs would open Portly there, not through the Pages site (or the site moves to a
+  custom domain, the item below); the privacy page's "no cloud service" changes. Cost L. Builds
+  on B.11; options and costs in [design/one-sign-in.md](design/one-sign-in.md).
 - **First-run checklist in the app.** Your PCs are set up and each widget's empty state already
   deep-links to the right setting; a dismissible card reusing those links is the likely shape,
   with feedback from the first release.

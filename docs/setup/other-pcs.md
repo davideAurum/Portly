@@ -61,6 +61,49 @@ Accounts connected on the main PC work from every PC, because the server keeps t
 
 Without `PORTLY_REMOTE_ORIGIN`, Portly behaves exactly as before: one PC, loopback only.
 
+## Signing in with Tailscale (no approving)
+
+Optional. Every device you use is already signed in to Tailscale as you. With **Tailscale sign-in**
+on, a browser on any of those devices that asks to connect is approved by itself: no code to
+compare, no trip to the main PC. Tailscale Serve tells Portly who is asking (the
+`Tailscale-User-Login` header), and Portly compares that with your login.
+
+1. Find your Tailscale login: the email address (or `name@github`) you sign in to Tailscale with.
+   The Tailscale app shows it when you click its icon.
+2. On the main PC, from your Portly folder:
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup.ps1 -RemoteOrigin https://<pc>.<tailnet>.ts.net -RemoteLogin you@example.com
+   ```
+
+   Setup saves it as the user environment variable `PORTLY_REMOTE_LOGIN` and restarts Portly with
+   it (add `-Trigger Logon` if you use Logon mode). In a release install, set it by hand and
+   re-run `app\scripts\install-autostart.ps1` from that folder:
+
+   ```powershell
+   [Environment]::SetEnvironmentVariable('PORTLY_REMOTE_LOGIN', 'you@example.com', 'User')
+   ```
+
+3. Settings → Devices says **Tailscale sign-in is on**, and `portly status --full` shows
+   "Tailscale login: on". A PC that connects this way shows **Signed in with Tailscale** in the
+   list. Remove any you don't recognize.
+
+`setup.ps1 -RemoteLogin off` turns it off again (so does `-RemoteOrigin off`). PCs already
+connected stay connected; new ones wait for approval as before.
+
+Good to know:
+
+- **Only with Tailscale Serve.** Serve replaces a faked `Tailscale-User-Login` header with the
+  real one (checked for real in October 2026). Another reverse proxy may pass a faked one through,
+  so never turn this on behind any other proxy.
+- **Tagged devices still wait.** Tailscale names no user for a device that carries a tag (a
+  server or a shared device), so its requests wait for approval on the main PC.
+- **No person checks any more.** A device that is signed in to Tailscale as you gets in, so a
+  lost or stolen laptop that is still signed in can connect too. Remove it from your tailnet in
+  the Tailscale admin console (and from Settings → Devices). Tailscale's key expiry signs devices
+  out on its own after a while.
+- Your login is never shown in Portly's pages or written to its logs.
+
 ## Connecting another PC
 
 There are two ways in, and both reach the same Portly on the main PC. On the other PC, run **step 1**
@@ -94,6 +137,9 @@ Portly accepts the site.
    **Deny** for a request you did not make.
 4. The other PC's page loads Portly by itself. A request not answered within 10 minutes expires;
    ask again.
+
+With [Tailscale sign-in](#signing-in-with-tailscale-no-approving) on, steps 3 and 4 happen by
+themselves: the page connects a moment after **Ask to connect**.
 
 Each browser (and browser profile) is approved on its own, and a browser that comes in both ways
 is two devices in Settings → Devices.
@@ -196,4 +242,5 @@ A PC not used for 30 days is disconnected by itself. At most 20 PCs can be conne
 
 ## What the main PC's logs record
 
-Device and request ids only: never the name you typed, the code, or the login (cookie or secret).
+Device and request ids only: never the name you typed, the code, your Tailscale login, or the login
+cookie or secret. An approval says who gave it (`by: main-pc` or `by: tailscale`).

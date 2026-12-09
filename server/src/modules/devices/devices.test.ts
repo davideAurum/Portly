@@ -310,6 +310,7 @@ describe('devices routes', () => {
       expect(list.status).toBe(200);
       expect(list.body).toEqual({
         remoteOrigin: TEST_REMOTE_ORIGIN,
+        tailscaleSignIn: false,
         devices: [],
         requests: [{ id: body.id, code: body.code, label: 'Laptop', browser: 'Chrome on Windows', scope: 'full', createdAt: new Date(now).toISOString(), expiresAt: body.expiresAt }],
       });
@@ -341,7 +342,7 @@ describe('devices routes', () => {
       const mine = await json<DevicesResponse>('GET', '/api/devices', { headers: remoteHeaders(secret) });
       expect(mine.status).toBe(200);
       expect(mine.body.devices).toEqual([
-        { id: connected.body.device?.id, label: 'Laptop', browser: 'Chrome on Windows', scope: 'full', createdAt: new Date(now).toISOString(), lastUsedAt: new Date(now).toISOString(), current: true },
+        { id: connected.body.device?.id, label: 'Laptop', browser: 'Chrome on Windows', scope: 'full', approvedVia: 'main-pc', createdAt: new Date(now).toISOString(), lastUsedAt: new Date(now).toISOString(), current: true },
       ]);
       expect((await json<DevicesResponse>('GET', '/api/devices')).body.devices[0]?.current).toBe(false);
       // Used once, the enrollment cookie is spent.
@@ -353,7 +354,7 @@ describe('devices routes', () => {
 
       expect(infoLines()).toEqual([
         ['device request created', body.id, null],
-        ['device request approved', body.id, null],
+        ['device request approved', body.id, 'main-pc'],
         ['device connected', connected.body.device?.id, null],
       ]);
       const logged = JSON.stringify(ctx.logs.query({}).records);
@@ -526,11 +527,105 @@ describe('devices routes', () => {
     });
   });
 
+  describe('Tailscale sign-in (PORTLY_REMOTE_LOGIN)', () => {
+    const LOGIN = 'owner@example.com';
+    beforeEach(() => setup({ ...TEST_REMOTE_ENV, ...TEST_PAGES_ENV, PORTLY_REMOTE_LOGIN: 'Owner@Example.com' }));
+
+    /** The other PC asks through Serve, which names the sender's login (or none, for a tagged device). */
+    const askAs = (login: string | null, label = 'Laptop') =>
+      json<DeviceRequestCreateResponse>('POST', '/api/devices/requests', {
+        headers: remoteHeaders(null, { 'User-Agent': CHROME_WINDOWS, Origin: TEST_REMOTE_ORIGIN, 'Tailscale-User-Login': login }),
+        body: { label },
+      });
+
+    it("approves the owner's own device by itself; its first poll connects it, marked as signed in with Tailscale", async () => {
+      const asked = await askAs(LOGIN);
+      expect(asked.status).toBe(201);
+      const enroll = cookieValueOf(setCookieFor(asked.res, ENROLL_COOKIE) ?? '');
+      // Nothing waits on the main PC, and the list says sign-in is on without naming the login.
+      const list = await json<DevicesResponse>('GET', '/api/devices');
+      expect(list.body.tailscaleSignIn).toBe(true);
+      expect(list.body.requests).toEqual([]);
+      expect(JSON.stringify(list.body)).not.toContain('example.com');
+
+      const connected = await poll(enroll);
+      expect(connected.body.status).toBe('approved');
+      const secret = cookieValueOf(setCookieFor(connected.res, DEVICE_COOKIE) ?? '');
+      const mine = await json<DevicesResponse>('GET', '/api/devices', { headers: remoteHeaders(secret) });
+      expect(mine.status).toBe(200);
+      expect(mine.body.devices.map((d) => [d.label, d.approvedVia, d.current])).toEqual([['Laptop', 'tailscale', true]]);
+      expect(DevicesResponseSchema.parse(mine.body)).toEqual(mine.body);
+
+      expect(infoLines()).toEqual([
+        ['device request created', asked.body.id, null],
+        ['device request approved', asked.body.id, 'tailscale'],
+        ['device connected', connected.body.device?.id, null],
+      ]);
+      // The login is a user name: never logged (section 17).
+      expect(JSON.stringify(ctx.logs.query({}).records).toLowerCase()).not.toContain('example.com');
+
+      // Removing it works as for any device.
+      expect((await testRequest(app, 'DELETE', `/api/devices/${connected.body.device?.id}`)).status).toBe(204);
+      expect((await json<ErrorBody>('GET', '/api/device', { headers: remoteHeaders(secret) })).status).toBe(401);
+    });
+
+    it('matches the login without regard to case or surrounding spaces', async () => {
+      const asked = await askAs('  OWNER@example.COM ');
+      expect(asked.status).toBe(201);
+      expect((await json<DevicesResponse>('GET', '/api/devices')).body.requests).toEqual([]);
+    });
+
+    it.each([
+      ['no login (a tagged device)', null],
+      ['an empty login', ''],
+      ["someone else's login", 'friend@example.com'],
+      ['a login that only starts like it', 'owner@example.com.evil'],
+      ['the header sent twice', 'owner@example.com, owner@example.com'],
+    ])('leaves a request with %s waiting for approval on the main PC', async (_name, login) => {
+      const asked = await askAs(login);
+      expect(asked.status).toBe(201);
+      const list = await json<DevicesResponse>('GET', '/api/devices');
+      expect(list.body.requests.map((r) => r.id)).toEqual([asked.body.id]);
+      const enroll = cookieValueOf(setCookieFor(asked.res, ENROLL_COOKIE) ?? '');
+      expect((await poll(enroll)).body.status).toBe('pending');
+      // Approved there, it is marked as approved on the main PC.
+      expect((await json<{ approved: true }>('POST', `/api/devices/requests/${asked.body.id}/approve`)).status).toBe(200);
+      const connected = await poll(enroll);
+      const secret = cookieValueOf(setCookieFor(connected.res, DEVICE_COOKIE) ?? '');
+      const mine = await json<DevicesResponse>('GET', '/api/devices', { headers: remoteHeaders(secret) });
+      expect(mine.body.devices.map((d) => d.approvedVia)).toEqual(['main-pc']);
+    });
+
+    it('works the same for the Pages site opened on another PC', async () => {
+      const asked = await json<DeviceRequestCreateResponse>('POST', '/api/devices/requests', {
+        headers: remotePagesHeaders(null, { 'User-Agent': CHROME_WINDOWS, 'Tailscale-User-Login': LOGIN }),
+        body: { label: 'Laptop' },
+      });
+      expect(asked.status).toBe(201);
+      const connected = await json<DeviceRequestStatusResponse>('GET', '/api/devices/requests/current', {
+        headers: remotePagesHeaders(null, { 'X-Portly-Enroll': asked.body.secret ?? '' }),
+      });
+      expect(connected.body.status).toBe('approved');
+      expect(connected.body.secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    });
+
+    it("this PC's own page never connects, header or not, and a proxied header on the main port is refused", async () => {
+      const own = await json<ErrorBody>('POST', '/api/devices/requests', { headers: { 'Tailscale-User-Login': LOGIN }, body: { label: 'x' } });
+      expect(own.status).toBe(403);
+      expect(own.body.error.code).toBe('forbidden');
+    });
+
+    it('still refuses a fourth request while three strangers wait (429), signed in or not', async () => {
+      for (let i = 0; i < MAX_PENDING_DEVICE_REQUESTS; i += 1) expect((await askAs(null, `Other ${i}`)).status).toBe(201);
+      expect((await askAs(LOGIN)).status).toBe(429);
+    });
+  });
+
   describe('feature off', () => {
     it('without PORTLY_REMOTE_ORIGIN the list says so and asking answers 409 not_configured', async () => {
       setup({});
       const list = await json<DevicesResponse>('GET', '/api/devices');
-      expect(list.body).toEqual({ remoteOrigin: null, devices: [], requests: [] });
+      expect(list.body).toEqual({ remoteOrigin: null, tailscaleSignIn: false, devices: [], requests: [] });
       const res = await json<ErrorBody>('POST', '/api/devices/requests', { body: { label: 'x' } });
       expect(res.status).toBe(409);
       expect(res.body.error.code).toBe('not_configured');
