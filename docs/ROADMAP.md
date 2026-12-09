@@ -1887,6 +1887,28 @@ Items:
   *Done when:* 0.2.0-alpha.9 is published at `/portly/`, the main PC and dg-surfacepro work there
   without pairing or approving again, and a New Tab on dg-surfacepro opens the site.
   *Status:* decided 2026-11-16; nothing built.
+- **B.10 Retire the New Tab extension** (M; the owner's call of 2026-12-09: keep it for now, cut it
+  soon). With Portly on one always-on main PC, the extension's job of starting the server is gone
+  on every other PC, because they have no server, task or launcher. On the main PC it is a risk,
+  because a `-Trigger Browser` task starts Portly only when a browser opens there. Its one remaining
+  use is putting Portly on every New Tab page, which Chrome and Edge allow only through an extension
+  (`NewTabPageLocation` is a policy that home PCs ignore). Without it, Portly is the browser's
+  startup page or home page, or a bookmark.
+
+  Cutting it means: the main PC on `-Trigger Logon` only (Browser mode, the native host
+  `com.portly.launcher` and its registration removed from the installers, `status.ps1` and
+  `check-scripts.ps1`); `extension/`, `get-extension.ps1`, the extension zip on the Pages site and
+  install step 1 removed; the toolbar's Add this page button gone (and the parked *Save the current
+  page from a toolbar menu* with it); the extension's part of B.9 and B.6 dropped; README, SETUP,
+  `docs/setup/*.md` (extension, autostart, other PCs, move-main-pc), ARCHITECTURE §11, §12 and §20,
+  and the privacy statement's extension section rewritten; a note in the release that each PC
+  should remove the unpacked extension by hand.
+
+  *Done when:* a release without the extension installs on the main PC in Logon mode, Portly comes
+  back after a restart there with no browser opened, and every other PC opens the Pages site from
+  its startup or home page. *Status:* decided 2026-12-09; nothing built. The main PC already runs in
+  Logon mode (the 2026-12-08 move); a restart bringing Portly back is still unchecked (the
+  move-main-pc row in the table below).
 - **B.11 One sign-in, and the same Portly in every browser** (M; the owner's call of 2026-12-09):
   settings drift between PCs and browsers mainly because a connected page falls back to its
   browser's own copy when the main PC stops answering. Phase 1 (S): your Tailscale sign-in is
