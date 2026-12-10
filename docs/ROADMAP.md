@@ -1927,7 +1927,8 @@ Items:
   2026-12-09. Phase 1 built the same day (`PORTLY_REMOTE_LOGIN`, `setup.ps1 -RemoteLogin`, the
   "Signed in with Tailscale" marker; ARCHITECTURE §4.1 and §20, docs/setup/other-pcs.md) and tested
   with fakes and dry runs only (the row in the table below); not yet released. Phase 2 not built.
-  Two questions wait for the owner before phase 2 (the design's last section).
+  The owner answered both phase 2 questions the same day: the weather default is shared, with an
+  optional per-PC override, and a connected browser's own copy is removed after a one-time export.
 
 ## Checks never run for real
 

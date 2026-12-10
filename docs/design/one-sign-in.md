@@ -35,6 +35,14 @@ With Portly on one always-on main PC (2026-12-08), settings still drift between 
    (the query cache already keeps one), read-only, with "Your main PC isn't answering" and Check
    again. The per-browser settings in problem 2 move into the server's settings. A browser that has
    never been connected or paired keeps working on its own copy as today, launch pad sync included.
+   **The weather location** (the owner's answer of 2026-12-09): the default location in Settings is
+   shared, so every browser follows it. It is either a place or a new choice, *This device's
+   location*; with that one, every browser uses its own position (the remembered position,
+   `portly:weather:device-location`, stays a per-browser cache, not a setting). A new optional
+   setting, *On this PC*, overrides the default for one PC with a place or its own position, for a
+   laptop that travels. Portly knows browsers, not PCs: the override is kept on the main PC with the
+   device, so two browsers on one PC each set it once, and the main PC's own page keeps its own. A
+   widget's own location still wins over both.
 3. **Not now:**
    - a Portly passkey (stays the later second factor in B.6);
    - signing in with Google, Microsoft or GitHub (an outside company would decide who gets in, and
@@ -78,14 +86,14 @@ With Portly on one always-on main PC (2026-12-08), settings still drift between 
 - Phase 2: editing while the main PC is away. A laptop outside the tailnet shows the last view and
   can't change it. The two-dataset rule of §16 changes for connected and paired browsers, so the
   grace and switch logic, its tests and `docs/setup/pages-local-server.md` are rewritten.
-- A connected browser's own old copy stays in the browser, untouched, until the user removes it;
-  Settings offers an export of it once.
+- A connected browser's own old copy goes (the owner's answer of 2026-12-09). Settings offers an
+  export of it once (a file to download); after the download, or when the user chooses to skip it,
+  the browser's own dataset is deleted, never before. Its launch pad sync stops with it.
 
 ## Open questions for the owner (before phase 2)
 
-- Is the weather location shared by every browser, or kept per device on purpose (a laptop that
-  travels)?
-- Should a connected browser's own old copy be removed after the export, or kept?
+None: both were answered on 2026-12-09 (the weather location under Decisions, the old copy under
+What it breaks).
 
 ## Phases
 
@@ -96,6 +104,8 @@ With Portly on one always-on main PC (2026-12-08), settings still drift between 
    with `-DryRun`, §4.1, §20, `docs/setup/other-pcs.md`. Real check, not yet run: a new browser on
    another PC gets in with no approval, and one on a tagged device still waits for approval.
 2. **The main PC as the only store** (M): no switch to the browser's dataset for a connected or
-   paired page; the read-only last view; the per-browser settings moved to the server; §16 and the
-   guides rewritten. Real check: the main PC stopped while another PC's page is open shows the
-   last view and comes back by itself when it returns.
+   paired page; the read-only last view; the per-browser settings moved to the server; the shared
+   weather default with *This device's location* and the per-PC override; the export, then removal,
+   of a connected browser's own copy; §16 and the guides rewritten. Real check: the main PC
+   stopped while another PC's page is open shows the last view and comes back by itself when it
+   returns.
