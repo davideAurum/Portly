@@ -33,16 +33,22 @@ With Portly on one always-on main PC (2026-12-08), settings still drift between 
 2. **The main PC is the only store for a connected or paired browser (phase 2).** Such a page never
    switches to the browser's own dataset. When the main PC is away, it shows the last view it saw
    (the query cache already keeps one), read-only, with "Your main PC isn't answering" and Check
-   again. The per-browser settings in problem 2 move into the server's settings. A browser that has
-   never been connected or paired keeps working on its own copy as today, launch pad sync included.
-   **The weather location** (the owner's answer of 2026-12-09): the default location in Settings is
-   shared, so every browser follows it. It is either a place or a new choice, *This device's
-   location*; with that one, every browser uses its own position (the remembered position,
-   `portly:weather:device-location`, stays a per-browser cache, not a setting). A new optional
-   setting, *On this PC*, overrides the default for one PC with a place or its own position, for a
-   laptop that travels. Portly knows browsers, not PCs: the override is kept on the main PC with the
-   device, so two browsers on one PC each set it once, and the main PC's own page keeps its own. A
-   widget's own location still wins over both.
+   again. Of the per-browser settings in problem 2, frosted glass and the weather location become
+   settings every browser shares, each with an override for one PC (below; built 2026-12-10). The
+   other two stay in the browser: Wikipedia suggestions only matter while a page has no Portly to
+   ask, which a connected page never is, and a notes draft is a safety copy of unsaved typing that
+   must survive the main PC being away. A browser that has never been connected or paired keeps
+   working on its own copy as today, launch pad sync included.
+   **The weather location** (the owner's answer of 2026-12-09): the default location (set in a
+   weather widget's settings) is shared, so every browser follows it. It is either a place or a new
+   choice, *Every PC uses its own location by default*; with that one, every browser uses its own
+   position (the remembered position, `portly:weather:device-location`, stays a per-browser cache,
+   not a setting). A new optional setting, *On this PC*, overrides the default for one PC with a
+   place or its own position, for a laptop that travels. Portly knows browsers, not PCs, and an override is about the PC the browser
+   runs on, so it is kept in the browser (`portly:weather:this-pc`): two browsers on one PC each set
+   it once. A widget's own location still wins over both. **Frosted glass** (agreed 2026-12-10) works
+   the same way: `general.frostedGlass` for every PC, and *Frosted glass on this PC* (on or off)
+   kept in the browser, because what it costs depends on the PC's graphics.
 3. **Not now:**
    - a Portly passkey (stays the later second factor in B.6);
    - signing in with Google, Microsoft or GitHub (an outside company would decide who gets in, and

@@ -22,6 +22,7 @@ import type { WidgetProps } from '../types.ts';
 import type { WeatherConfig } from './index.ts';
 import { HOURLY_STRIP_HOURS, PRECIP_LABEL_MIN, weatherTier, type WeatherTier, isWideCompact } from './layout.ts';
 import { allowLocationPrompt, nameDevicePlace, needsDeviceLocation, placeSubtitle, resolveLocation, useDeviceLocation, type LocationSource } from './location.ts';
+import { weatherThisPc } from './thisPc.ts';
 import { clockLabel, dayLabel, dayLongLabel, hourLabel, isDaylight, placeNow, upcomingDays, upcomingHours, type HourCycle, type LabelZone } from './time.ts';
 import {
   compassPoint,
@@ -51,7 +52,14 @@ export default function WeatherWidget({ config, setConfig, size }: WidgetProps<W
   const frame = useWidgetFrame();
   const settings = useSettings();
   const defaultLocation = settings.data ? settings.data.weather.defaultLocation : settings.isError ? null : undefined;
-  const base = { configLocation: config.location, useDeviceLocation: config.useDeviceLocation, defaultLocation };
+  const thisPc = weatherThisPc.use();
+  const base = {
+    configLocation: config.location,
+    useDeviceLocation: config.useDeviceLocation,
+    defaultLocation,
+    defaultUsesDevice: settings.data?.weather.defaultUsesDevice ?? false,
+    thisPc,
+  };
   const device = useDeviceLocation(needsDeviceLocation(base));
   const resolved = resolveLocation({ ...base, device });
   const tier = weatherTier(size);

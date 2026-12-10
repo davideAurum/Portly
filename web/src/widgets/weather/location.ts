@@ -1,9 +1,11 @@
 /**
  * Where the weather widget looks, in order (§10.8 Weather):
  *   1. the widget's own `config.location`,
- *   2. `settings.weather.defaultLocation`,
- *   3. this device's location (`navigator.geolocation`) when `config.useDeviceLocation` is on; a
- *      page load only asks the browser when it already allows it (see `useDeviceLocation`).
+ *   2. this PC's override (`thisPc.ts`): a place, or this device's location,
+ *   3. `settings.weather.defaultLocation`, the default every browser shares,
+ *   4. this device's location (`navigator.geolocation`) when `config.useDeviceLocation` or
+ *      `settings.weather.defaultUsesDevice` is on; a page load only asks the browser when it
+ *      already allows it (see `useDeviceLocation`).
  * Otherwise the widget shows its not-configured state ("Set location").
  *
  * A device location is named by `GET /api/weather/place` (Nominatim reverse geocoding) through
@@ -11,6 +13,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GeoPlace } from '@portly/shared';
+import type { WeatherThisPc } from './thisPc.ts';
 
 export type DeviceLocationState =
   | { status: 'idle' }
@@ -22,7 +25,7 @@ export type DeviceLocationState =
   | { status: 'unavailable' }
   | { status: 'error'; message: string };
 
-export type LocationSource = 'widget' | 'default' | 'device';
+export type LocationSource = 'widget' | 'this-pc' | 'default' | 'device';
 
 export type ResolvedLocation =
   /** Settings are still loading (the default location is not known yet). */
@@ -42,14 +45,22 @@ export interface ResolveLocationInput {
   useDeviceLocation: boolean;
   /** `undefined` while settings are loading; `null` when no default is set. */
   defaultLocation: GeoPlace | null | undefined;
+  /** The shared default is each device's own position (`settings.weather.defaultUsesDevice`). */
+  defaultUsesDevice?: boolean;
+  /** This PC's override, if any. */
+  thisPc?: WeatherThisPc | null;
   device: DeviceLocationState;
 }
 
-export function resolveLocation({ configLocation, useDeviceLocation, defaultLocation, device }: ResolveLocationInput): ResolvedLocation {
+export function resolveLocation(input: ResolveLocationInput): ResolvedLocation {
+  const { configLocation, defaultLocation, thisPc, device } = input;
   if (configLocation) return { status: 'ready', place: configLocation, source: 'widget' };
-  if (defaultLocation === undefined) return { status: 'loading' };
-  if (defaultLocation) return { status: 'ready', place: defaultLocation, source: 'default' };
-  if (!useDeviceLocation) return { status: 'not-configured' };
+  if (thisPc?.kind === 'place') return { status: 'ready', place: thisPc.place, source: 'this-pc' };
+  if (thisPc?.kind !== 'device') {
+    if (defaultLocation === undefined) return { status: 'loading' };
+    if (defaultLocation) return { status: 'ready', place: defaultLocation, source: 'default' };
+    if (!input.useDeviceLocation && input.defaultUsesDevice !== true) return { status: 'not-configured' };
+  }
   switch (device.status) {
     case 'ready':
       return { status: 'ready', place: { name: DEVICE_PLACE_NAME, lat: device.lat, lon: device.lon }, source: 'device' };
@@ -81,7 +92,9 @@ export function nameDevicePlace(place: GeoPlace, source: LocationSource, named: 
 
 /** Whether the device location is needed (so the browser is only asked when it matters). */
 export function needsDeviceLocation(input: Omit<ResolveLocationInput, 'device'>): boolean {
-  return input.useDeviceLocation && input.configLocation === null && input.defaultLocation === null;
+  if (input.configLocation !== null) return false;
+  if (input.thisPc) return input.thisPc.kind === 'device';
+  return input.defaultLocation === null && (input.useDeviceLocation || input.defaultUsesDevice === true);
 }
 
 /** "Berlin, Germany" / "Springfield, Illinois". */

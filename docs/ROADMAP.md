@@ -1926,9 +1926,13 @@ Items:
   last view and recovers by itself; every browser shows the same settings. *Status:* decided
   2026-12-09. Phase 1 built the same day (`PORTLY_REMOTE_LOGIN`, `setup.ps1 -RemoteLogin`, the
   "Signed in with Tailscale" marker; ARCHITECTURE §4.1 and §20, docs/setup/other-pcs.md) and tested
-  with fakes and dry runs only (the row in the table below); not yet released. Phase 2 not built.
-  The owner answered both phase 2 questions the same day: the weather default is shared, with an
-  optional per-PC override, and a connected browser's own copy is removed after a one-time export.
+  with fakes and dry runs only (the row in the table below); not yet released. The owner answered
+  both phase 2 questions the same day: the weather default is shared, with an optional per-PC
+  override, and a connected browser's own copy is removed after a one-time export. Phase 2 runs in
+  four steps. Step 1, built 2026-12-10: frosted glass and the weather default shared by every
+  browser, each with an *On this PC* override kept in the browser (Wikipedia suggestions and notes
+  drafts stay per browser; the design says why). Not built: step 2 (no switch to the browser's
+  copy; the read-only last view), step 3 (export, then removal) and step 4 (§16 and the guides).
 
 ## Checks never run for real
 
@@ -1938,6 +1942,7 @@ date and the outcome once a row has been run for real.
 
 | Check | From | Planned in | Result |
 | --- | --- | --- | --- |
+| Shared frosted glass and weather default (B.11 phase 2, step 1) on real PCs: the frosted glass switch reaching a second PC's page, *Frosted glass on this PC* overriding it there only, a browser that had frosted glass on before the update keeping it on, *Every PC uses its own location by default* asking each browser for its own position, and *On this PC* (its own position or a place) changing the weather on one PC only; only component tests in jsdom ran | B.11 phase 2 step 1, 2026-12-10 | the owner, after the next release, on the main PC and another PC | not yet |
 | Tailscale sign-in (B.11 phase 1) on a real tailnet: Serve's `Tailscale-User-Login` matching `PORTLY_REMOTE_LOGIN` so a new browser on another PC connects with no approval (through the Pages site and the Tailscale address), a request from a tagged device still waiting, the "Signed in with Tailscale" marker on the main PC, and `portly status --full` showing "Tailscale login"; only route tests with headers set by hand, the web tests, `setup.ps1 -DryRun -RemoteLogin` and `check-scripts.ps1` ran | B.11 phase 1, 2026-12-09 | the owner, after a release with it is installed on the main PC and the variable is set | not yet |
 | The whole [Moving the main PC](setup/move-main-pc.md) guide on real PCs: the Logon-mode install with a Pages site, import, reconnecting accounts with the same client settings, `PORTLY_REMOTE_ORIGIN` set by hand in a release install, Serve on the new PC, the old PC turned into another PC, and Autologon bringing Portly back after a restart; written from the other guides and the scripts, nothing run | this change, 2026-12-08 | the owner's move to a new main PC | 2026-12-08, desktop to a Windows 11 Pro mini PC over Remote Desktop. Seen in command output: the Logon-mode release install (0.2.0-alpha.11) with the Pages site, `portly status`, Serve and `PORTLY_REMOTE_ORIGIN` by hand (`portly status --full` shows Other PCs), and on the old PC the autostart (the Updater task needed an administrator window), Serve, variable and `portly` command removed and nothing left running. Reported by the owner: extension and pairing, import, every account reconnected with the same client settings, Diagnostics green, the old PC and every other device connected to the new one. The guide is corrected from this run. Not checked: Autologon and Logon mode bringing Portly back after a restart, Portly surviving a Remote Desktop disconnect, the cause of *'portly' is not recognized* (assumed: a terminal opened before the install), and what the old PC's Pages footer says before it connects |
 | The new main PC after a restart: Autologon signs in and the Logon-mode task brings Portly back with no one at the PC, other PCs reconnect by themselves, and Portly keeps running after a Remote Desktop session is disconnected | the move-main-pc fixes, 2026-12-08 | the first Windows Update restart of the mini PC | not yet |
@@ -2240,9 +2245,6 @@ date and the outcome once a row has been run for real.
   `/consumers` authority is hard-coded on both backends on purpose.
 - **Vault key rotation.** `KEY_VERSION` sits in every secret's AAD so rotation stays possible; no
   trigger today, and a reset path exists.
-- **Frosted glass as a synced theme field with a per-device override.** Deliberately per-browser
-  so older site copies, servers and exports cannot break. Revisit only if setting it twice annoys
-  you, possibly with sync.
 - **Scrollbar space reservation.** Dropped in the performance session because it leaves a plain
   stripe beside short pages; could return with a gutter only when the page scrolls.
 - **Brand: animated mark without its tile, animated lockup, brighter beam where it crosses the

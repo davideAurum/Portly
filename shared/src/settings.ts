@@ -33,6 +33,12 @@ export const GeneralSettingsSchema = z
     precipUnit: PrecipUnitSchema.default('mm'),
     /** Launch pad / search results open in a new tab (otherwise the current tab). */
     openLinksInNewTab: z.boolean().default(false),
+    /**
+     * Frosted glass behind glass surfaces, for every browser (a PC may override it: web
+     * `theme/glassPreference.ts`). Not in `appearance`: an older Pages site drops a whole theme
+     * that carries a field it does not know.
+     */
+    frostedGlass: z.boolean().default(false),
   })
   .strict();
 export type GeneralSettings = z.output<typeof GeneralSettingsSchema>;

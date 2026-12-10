@@ -1022,7 +1022,8 @@ reached; a run already going answers 202 with that run.
 - **settings.ts** — composes namespaces with `.prefault({})` so `SettingsSchema.parse({})` yields full defaults:
   `Settings {general, appearance, search, bookmarks, weather, calendar, todoist, activeProfileId: string|null}`.
   `GeneralSettings {userName?, locale: 'system'|string, timeFormat: 'system'|'12h'|'24h', weekStartsOn: 0|1|6,
-  temperatureUnit: 'C'|'F', windUnit: 'kmh'|'mph'|'ms', precipUnit: 'mm'|'in', openLinksInNewTab: boolean}`.
+  temperatureUnit: 'C'|'F', windUnit: 'kmh'|'mph'|'ms', precipUnit: 'mm'|'in', openLinksInNewTab: boolean,
+  frostedGlass: boolean}`.
   `appearance: Theme`. Every sub-schema is `.strict()` at every level, bounded strings/arrays; `z.record` keys match
   `^[a-z0-9_-]{1,64}$`. Feature namespaces (search, bookmarks, weather, calendar, todoist) are defined in the
   feature's own shared file and imported here.
@@ -1047,10 +1048,10 @@ reached; a run already going answers 202 with that run.
     copy whose long edge fits the screen (at most 3840), so no tab decodes a 24-megapixel photo or redraws the window
     for the frames of an animation;
   - glass surfaces get `backdrop-filter` only under `data-glass='frosted'` (`tokens.css`), set when frosted glass is
-    on and a photo is on screen. Frosted glass is a setting of the browser, not of the theme
-    (`theme/glassPreference.ts`, localStorage `portly:frosted-glass`, per address like other `portly:` keys): its
-    cost depends on the PC, and keeping it out of the strict `ThemeSchema` means an older Pages site, server or
-    export never meets an unknown field. Widget frames skip the blur even then when `data-opaque-widgets` (widget
+    on and a photo is on screen. Frosted glass is `general.frostedGlass`, shared by every browser, not part of the
+    theme (an older Pages site drops a whole theme that carries a field it does not know). Its cost depends on the PC,
+    so a PC may override it, on or off (`theme/glassPreference.ts`: localStorage `portly:frosted-glass`, `'1'` or
+    `'0'`, per address like other `portly:` keys; the `'1'` a browser kept before 0.2.0-alpha.12 reads as "on here"). Widget frames skip the blur even then when `data-opaque-widgets` (widget
     opacity ≥ 0.95), and hover fades use `--pt-hover-duration`, which is 0 under frosted glass;
   - no other always-visible surface blurs (popovers and settings panels follow `--pt-glass-filter`; the dialog
     overlay and the calendar agenda's day headers have none), the animations that could run indefinitely are
@@ -1093,7 +1094,8 @@ reached; a run already going answers 202 with that run.
   `SearchSettings {engines, defaultEngineId, suggestionsEnabled, showBookmarkMatches}`; preset list.
 - **weather.ts** — `GeoPlace {name, admin1?, country?, lat, lon, timezone?}`; `WeatherReport {place?, units,
   current {time, temp, apparent, humidity, windSpeed, windDir, code, isDay, precip}, hourly[{time, temp, code, precipProb}],
-  daily[{date, min, max, code, precipProb, sunrise, sunset}]}`; `WeatherSettings {defaultLocation: GeoPlace|null}`;
+  daily[{date, min, max, code, precipProb, sunrise, sunset}]}`; `WeatherSettings {defaultLocation: GeoPlace|null,
+  defaultUsesDevice: boolean}`;
   WMO code → `{label, icon}` map.
 - **todoist.ts** — `Task {id, content, description, projectId, due: {date, datetime|null, string, isRecurring}|null,
   priority: 1|2|3|4, labels: string[], url}`, `Project {id, name, color}`, `TodoistSettings {defaultFilter}`.
@@ -1406,7 +1408,7 @@ Tokens (`web/src/styles/tokens.css`, light + dark): `--pt-bg, --pt-surface, --pt
 `readableTextColor()` (`web/src/lib/color.ts`); global CSS lives only in `web/src/styles/` (`tokens.css`, `base.css`).
 Visual direction: calm, modern "glass" widgets over the user's background (color/gradient/image with blur+dim),
 generous spacing, clear hierarchy, system font stacks, subtle shadows, excellent dark mode. Glass is translucent
-surface color by default; frosted glass is an opt-in setting of the browser. The rules for blur, filters and
+surface color by default; frosted glass is an opt-in setting (every PC, with an override for one PC). The rules for blur, filters and
 animations are in §7a Theme rendering.
 
 ### 10.5 Settings
@@ -1557,6 +1559,10 @@ Default staleTime: weather 10 min, calendar 60 s, mail 60 s, todoist 30 s, githu
   not be read. Default size 4 × 7, min 3 × 3; columns from 620 px wide. Works in the static build. Not in the default
   layout (it starts empty).
 - **Weather** — config `{location: GeoPlace|null, useDeviceLocation, show: {hourly, daily}, units: 'inherit'|'C'|'F'}`;
+  where it looks, in order: the widget's own location; this PC's override (`widgets/weather/thisPc.ts`, localStorage
+  `portly:weather:this-pc`: a place, or this PC's own position); `settings.weather.defaultLocation`; the device
+  location when the widget's `useDeviceLocation` or `settings.weather.defaultUsesDevice` is on (a default place
+  and `defaultUsesDevice` exclude each other); otherwise "Set a location". An override never leaves the browser;
   location search via `/api/weather/geocode`; device location via `navigator.geolocation` (localhost is a secure context),
   named by `/api/weather/place` ("Boise", with "Idaho, United States" below it in the large tier) and shown as
   "Current location" until that answers or when it finds nothing; the forecast stays at the device coordinates.

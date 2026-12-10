@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GeoPlace, Settings, WeatherReport } from '@portly/shared';
-import { defaultLocationPatch, roundCoord, weatherPath } from '../../api/weather.ts';
+import { defaultLocationPatch, defaultUsesDevicePatch, roundCoord, weatherPath } from '../../api/weather.ts';
 import { qk } from '../../api/keys.ts';
 import { WidgetFrameContext, type WidgetFrameContextValue } from '../../grid/WidgetContext.tsx';
 import { Dialog } from '../../ui/Dialog.tsx';
@@ -19,6 +19,7 @@ import {
   type DeviceLocationState,
 } from './location.ts';
 import WeatherSettings from './Settings.tsx';
+import { weatherThisPc } from './thisPc.ts';
 import { clockLabel, dayLabel, hourLabel, isDaylight, placeNow, upcomingDays, upcomingHours } from './time.ts';
 import { compassPoint, convertPrecip, convertTemp, convertWind, displayTempUnit, formatTemp, formatWind } from './units.ts';
 import WeatherWidget from './Widget.tsx';
@@ -56,12 +57,14 @@ function report(overrides: Partial<WeatherReport> = {}): WeatherReport {
   };
 }
 
-function settingsWith(patch: { defaultLocation?: GeoPlace | null; general?: Partial<Settings['general']> } = {}): Settings {
+function settingsWith(
+  patch: { defaultLocation?: GeoPlace | null; defaultUsesDevice?: boolean; general?: Partial<Settings['general']> } = {},
+): Settings {
   const base = makeSettings();
   return {
     ...base,
     general: { ...base.general, locale: 'en-US', timeFormat: '24h', ...patch.general },
-    weather: { defaultLocation: patch.defaultLocation ?? null },
+    weather: { defaultLocation: patch.defaultLocation ?? null, defaultUsesDevice: patch.defaultUsesDevice ?? false },
   };
 }
 
@@ -170,6 +173,33 @@ describe('weather location resolution order', () => {
     expect(needsDeviceLocation({ ...base, defaultLocation: undefined })).toBe(false);
     expect(needsDeviceLocation({ ...base, configLocation: PARIS })).toBe(false);
   });
+
+  it("puts this PC's override after the widget's own location and before the shared default", () => {
+    const shared = { configLocation: null, defaultLocation: BERLIN, useDeviceLocation: false };
+    expect(resolveLocation({ ...shared, thisPc: { kind: 'place', place: PARIS }, device: idle })).toEqual({
+      status: 'ready',
+      place: PARIS,
+      source: 'this-pc',
+    });
+    expect(resolveLocation({ ...shared, configLocation: BERLIN, thisPc: { kind: 'place', place: PARIS }, device: idle })).toMatchObject({
+      source: 'widget',
+    });
+    // This PC's own position beats a default place, and does not wait for settings.
+    expect(resolveLocation({ ...shared, thisPc: { kind: 'device' }, device: ready })).toMatchObject({ source: 'device' });
+    expect(resolveLocation({ ...shared, defaultLocation: undefined, thisPc: { kind: 'device' }, device: ready })).toMatchObject({
+      source: 'device',
+    });
+    expect(needsDeviceLocation({ ...shared, thisPc: { kind: 'device' } })).toBe(true);
+    expect(needsDeviceLocation({ ...shared, defaultLocation: null, useDeviceLocation: true, thisPc: { kind: 'place', place: PARIS } })).toBe(false);
+    expect(needsDeviceLocation({ ...shared, configLocation: PARIS, thisPc: { kind: 'device' } })).toBe(false);
+  });
+
+  it("uses each device's own position when that is the shared default", () => {
+    const shared = { configLocation: null, defaultLocation: null, useDeviceLocation: false, defaultUsesDevice: true };
+    expect(resolveLocation({ ...shared, device: ready })).toMatchObject({ source: 'device' });
+    expect(needsDeviceLocation(shared)).toBe(true);
+    expect(resolveLocation({ ...shared, defaultUsesDevice: false, device: ready }).status).toBe('not-configured');
+  });
 });
 
 describe('weather units and time helpers', () => {
@@ -258,8 +288,10 @@ describe('weather units and time helpers', () => {
     expect(roundCoord(-0.001)).toBe(0);
     expect(weatherPath(52.52437, 13.41053)).toBe('/api/weather?lat=52.52&lon=13.41');
     expect(defaultLocationPatch({ name: 'Somewhere', lat: 1, lon: 2 })).toEqual({
-      weather: { defaultLocation: { name: 'Somewhere', lat: 1, lon: 2, admin1: null, country: null, timezone: null } },
+      weather: { defaultLocation: { name: 'Somewhere', lat: 1, lon: 2, admin1: null, country: null, timezone: null }, defaultUsesDevice: false },
     });
+    expect(defaultUsesDevicePatch(true)).toEqual({ weather: { defaultUsesDevice: true, defaultLocation: null } });
+    expect(defaultUsesDevicePatch(false)).toEqual({ weather: { defaultUsesDevice: false } });
     expect(defaultLocationPatch(null)).toEqual({ weather: { defaultLocation: null } });
   });
 
@@ -673,6 +705,7 @@ describe('weather settings', () => {
           country: 'United States',
           timezone: 'America/Chicago',
         },
+        defaultUsesDevice: false,
       },
     });
     expect(await screen.findByText('Springfield is now your default location.')).toBeInTheDocument();
@@ -682,6 +715,33 @@ describe('weather settings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     await waitFor(() => expect(requestsTo('PATCH /api/settings')).toHaveLength(2));
     expect(requestsTo('PATCH /api/settings')[1]!.body).toEqual(defaultLocationPatch(BERLIN));
+  });
+
+  it("makes each PC's own location the default for every PC, which replaces a default place", async () => {
+    const { user, requestsTo } = renderSettings({}, settingsWith({ defaultLocation: BERLIN }));
+    await user.click(await screen.findByRole('switch', { name: 'Every PC uses its own location by default' }));
+    await waitFor(() => expect(requestsTo('PATCH /api/settings')).toHaveLength(1));
+    expect(requestsTo('PATCH /api/settings')[0]!.body).toEqual({ weather: { defaultUsesDevice: true, defaultLocation: null } });
+  });
+
+  it('keeps an override for this PC in this browser: its own position or a place, then back to the default', async () => {
+    const { user, requestsTo } = renderSettings({}, settingsWith({ defaultLocation: BERLIN }));
+    await user.click(await screen.findByRole('radio', { name: "This PC's location" }));
+    expect(weatherThisPc.read()).toEqual({ kind: 'device' });
+    expect(await screen.findByText("Using this PC's own position (set below).")).toBeInTheDocument();
+
+    await user.click(screen.getByRole('radio', { name: 'A place' }));
+    const searches = screen.getAllByRole('combobox');
+    await user.type(searches[searches.length - 1]!, 'Springfield');
+    await user.click((await screen.findAllByRole('option', { name: /Springfield/ }))[0]!);
+    expect(weatherThisPc.read()).toEqual({ kind: 'place', place: GEOCODE_RESULTS[0] });
+    expect(await screen.findByText(/Using this PC's location/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('radio', { name: 'Same as every PC' }));
+    expect(weatherThisPc.read()).toBeNull();
+    expect(await screen.findByText('Berlin, Land Berlin, Germany')).toBeInTheDocument();
+    // Nothing of this PC's choice reaches the shared settings.
+    expect(requestsTo('PATCH /api/settings')).toHaveLength(0);
   });
 
   it('shows the default location in use and toggles options', async () => {

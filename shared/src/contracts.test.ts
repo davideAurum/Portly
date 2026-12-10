@@ -54,6 +54,7 @@ describe('SettingsSchema defaults', () => {
       windUnit: 'kmh',
       precipUnit: 'mm',
       openLinksInNewTab: false,
+      frostedGlass: false,
     });
     expect(s.appearance.mode).toBe('system');
     expect(s.appearance.background.type).toBe('gradient');
@@ -61,7 +62,7 @@ describe('SettingsSchema defaults', () => {
     expect(s.search.engines.some((e) => e.id === s.search.defaultEngineId)).toBe(true);
     expect(s.search.suggestionsEnabled).toBe(true);
     expect(s.bookmarks).toEqual({ defaultGroupId: null, ungroupedGroupId: null, autoFetchIcons: true });
-    expect(s.weather).toEqual({ defaultLocation: null });
+    expect(s.weather).toEqual({ defaultLocation: null, defaultUsesDevice: false });
     expect(s.calendar).toEqual({ syncIntervalMin: 5, defaultCalendarId: null });
     expect(s.todoist).toEqual({ defaultFilter: 'today | overdue' });
     expect(s.activeProfileId).toBeNull();

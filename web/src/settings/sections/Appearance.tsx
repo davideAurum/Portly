@@ -17,7 +17,7 @@ import {
 } from '@portly/shared';
 import { useSettings, useSettingsAutosave } from '../../api/settings.ts';
 import { backdropValue } from '../../theme/applyTheme.ts';
-import { useFrostedGlass, writeFrostedGlass } from '../../theme/glassPreference.ts';
+import { effectiveFrostedGlass, frostedGlassOverride } from '../../theme/glassPreference.ts';
 import { Button, IconButton } from '../../ui/Button.tsx';
 import { ColorPicker, ColorPickerPopover } from '../../ui/ColorPicker.tsx';
 import { ErrorState } from '../../ui/ErrorState.tsx';
@@ -57,10 +57,10 @@ export default function AppearanceSettings() {
   if (settings.data === undefined) {
     return settings.isError ? <ErrorState error={settings.error} onRetry={() => void settings.refetch()} /> : <SkeletonLines lines={6} />;
   }
-  return <AppearanceForm theme={settings.data.appearance} />;
+  return <AppearanceForm theme={settings.data.appearance} frostedGlass={settings.data.general.frostedGlass} />;
 }
 
-function AppearanceForm({ theme }: { theme: Theme }) {
+function AppearanceForm({ theme, frostedGlass }: { theme: Theme; frostedGlass: boolean }) {
   const autosave = useSettingsAutosave();
   // The image tab can be open before anything is uploaded.
   const [imageTab, setImageTab] = useState(false);
@@ -77,8 +77,9 @@ function AppearanceForm({ theme }: { theme: Theme }) {
   remembered.current[theme.background.type] = theme.background;
 
   const backgroundType = imageTab ? 'image' : theme.background.type;
-  // Not part of the synced theme: a setting of this browser (glassPreference.ts).
-  const frostedGlass = useFrostedGlass();
+  // Not part of the synced theme (glassPreference.ts): `general.frostedGlass`, and this PC's override.
+  const glassHere = frostedGlassOverride.use();
+  const saveFrostedGlass = (on: boolean) => autosave.save({ general: { frostedGlass: on } });
 
   return (
     <div className={styles.stack}>
@@ -188,10 +189,24 @@ function AppearanceForm({ theme }: { theme: Theme }) {
         </FieldGrid>
         <Switch
           label="Frosted glass"
-          description={`Blurs ${backgroundType === 'image' ? 'your' : 'a'} photo background behind widgets, menus and the header. It uses more graphics power and can make the page or the mouse stutter on large or high-resolution screens. Saved for this browser only.`}
+          description={`Blurs ${backgroundType === 'image' ? 'your' : 'a'} photo background behind widgets, menus and the header, on every PC. It uses more graphics power and can make the page or the mouse stutter on large or high-resolution screens.`}
           checked={frostedGlass}
-          onCheckedChange={writeFrostedGlass}
+          onCheckedChange={saveFrostedGlass}
         />
+        <Field
+          label="Frosted glass on this PC"
+          help={`Overrides the setting above on this PC only, for one whose graphics struggle (or cope). Saved in this browser. Now ${effectiveFrostedGlass(frostedGlass, glassHere) ? 'on' : 'off'} here.`}
+        >
+          <SegmentedControl
+            value={glassHere === null ? 'same' : glassHere ? 'on' : 'off'}
+            onValueChange={(value) => frostedGlassOverride.write(value === 'same' ? null : value === 'on')}
+            options={[
+              { value: 'same', label: 'Same as every PC' },
+              { value: 'on', label: 'On' },
+              { value: 'off', label: 'Off' },
+            ]}
+          />
+        </Field>
       </SettingsCard>
 
       <div>
@@ -201,7 +216,8 @@ function AppearanceForm({ theme }: { theme: Theme }) {
           onClick={() => {
             setImageTab(false);
             save(null);
-            writeFrostedGlass(false);
+            saveFrostedGlass(false);
+            frostedGlassOverride.write(null);
           }}
         >
           Reset appearance to defaults

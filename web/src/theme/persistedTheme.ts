@@ -10,7 +10,7 @@
 import { qk } from '../api/keys.ts';
 import type { Backend } from '../capabilities.ts';
 import { applyTheme } from './applyTheme.ts';
-import { readFrostedGlass } from './glassPreference.ts';
+import { effectiveFrostedGlass, frostedGlassOverride } from './glassPreference.ts';
 
 interface PersistedClient {
   buster?: unknown;
@@ -50,7 +50,11 @@ export function applyPersistedTheme(snapshot: string | PersistedSnapshotRef, sto
     const query = persisted.clientState?.queries?.find((q) => JSON.stringify(q.queryKey) === key);
     const data = query?.state?.data;
     if (typeof data !== 'object' || data === null || !('appearance' in data)) return false;
-    return applyTheme((data as { appearance: unknown }).appearance, document.documentElement, { frostedGlass: readFrostedGlass(storage) });
+    const general = (data as { general?: { frostedGlass?: unknown } }).general;
+    const shared = general?.frostedGlass === true;
+    return applyTheme((data as { appearance: unknown }).appearance, document.documentElement, {
+      frostedGlass: effectiveFrostedGlass(shared, frostedGlassOverride.read(storage)),
+    });
   } catch {
     return false;
   }

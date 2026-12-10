@@ -1,59 +1,23 @@
 /**
- * Frosted glass (§7a Theme rendering): a live blur of the photo behind glass surfaces. It is a
- * setting of this browser, not part of the synced theme, because what it costs depends on this
- * PC's graphics, and because the strict `ThemeSchema` of an older Pages site, server or export
- * would reject a theme carrying a field it does not know. Each Portly address (the Pages site,
- * `localhost:5757`) keeps its own, like other `portly:` keys. Off unless turned on. Storage that
- * cannot be read counts as off; nothing here throws.
+ * Frosted glass (§7a Theme rendering): a live blur of the photo behind glass surfaces.
+ * `settings.general.frostedGlass` is the setting every browser shares (off by default). It is kept
+ * out of the synced theme because an older Pages site drops a whole theme that carries a field
+ * it does not know. What it costs depends on a PC's graphics, so this PC may override it (on or
+ * off), in this browser (`lib/thisPc.ts`). The key is the one the per-browser setting used
+ * before, where `'1'` meant on: a browser that had it on keeps it on, now as this PC's override.
  */
-import { useSyncExternalStore } from 'react';
+import { thisPcValue } from '../lib/thisPc.ts';
 
 export const FROSTED_GLASS_KEY = 'portly:frosted-glass';
 
-const listeners = new Set<() => void>();
+/** This PC's override: true (on here), false (off here) or null (as every PC). */
+export const frostedGlassOverride = thisPcValue<boolean>(
+  FROSTED_GLASS_KEY,
+  (raw) => (raw === '1' ? true : raw === '0' ? false : null),
+  (on) => (on ? '1' : '0'),
+);
 
-function safeLocalStorage(): Storage | undefined {
-  try {
-    return window.localStorage;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Whether this browser has frosted glass turned on. */
-export function readFrostedGlass(storage: Pick<Storage, 'getItem'> | undefined = safeLocalStorage()): boolean {
-  try {
-    return storage?.getItem(FROSTED_GLASS_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-
-/** Turns frosted glass on or off for this browser (every Portly tab of this address follows). */
-export function writeFrostedGlass(on: boolean, storage: Pick<Storage, 'setItem' | 'removeItem'> | undefined = safeLocalStorage()): void {
-  try {
-    if (on) storage?.setItem(FROSTED_GLASS_KEY, '1');
-    else storage?.removeItem(FROSTED_GLASS_KEY);
-  } catch {
-    // Storage is full or blocked: nothing is saved and the setting stays as it was.
-  }
-  for (const listener of listeners) listener();
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  // Other tabs of this address change it through localStorage.
-  const onStorage = (event: StorageEvent) => {
-    if (event.key === FROSTED_GLASS_KEY || event.key === null) listener();
-  };
-  window.addEventListener('storage', onStorage);
-  return () => {
-    listeners.delete(listener);
-    window.removeEventListener('storage', onStorage);
-  };
-}
-
-/** This browser's frosted glass setting, kept current across this page and other tabs. */
-export function useFrostedGlass(): boolean {
-  return useSyncExternalStore(subscribe, () => readFrostedGlass(), () => false);
+/** Whether frosted glass is on here: this PC's override, else the shared setting. */
+export function effectiveFrostedGlass(shared: boolean | undefined, override: boolean | null): boolean {
+  return override ?? shared ?? false;
 }

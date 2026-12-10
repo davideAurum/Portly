@@ -2,7 +2,9 @@
  * Weather widget settings (§10.8 Weather): location search (debounced `/api/weather/geocode`),
  * "Use as default location" (PATCH settings.weather.defaultLocation), device location, which
  * forecasts to show and the temperature unit. Changes go to the dialog draft via `onChange`;
- * only "Use as default location" / "Clear default" save immediately (they are global).
+ * what is not this widget's saves immediately: "Use as default location", "Clear default" and
+ * "Every PC uses its own location by default" (settings every browser shares), and "On this PC"
+ * (this browser, `thisPc.ts`).
  */
 import { useState, type ReactNode } from 'react';
 import { Globe, LocateFixed, MapPin, Search, Star, X } from 'lucide-react';
@@ -20,6 +22,7 @@ import type { WidgetSettingsProps } from '../types.ts';
 import type { WeatherConfig } from './index.ts';
 import { allowLocationPrompt, placeSubtitle, samePlace } from './location.ts';
 import { SearchCombobox } from './SearchCombobox.tsx';
+import { weatherThisPc } from './thisPc.ts';
 import styles from './Settings.module.css';
 
 export const GEOCODE_DEBOUNCE_MS = 300;
@@ -28,17 +31,25 @@ export default function WeatherSettings({ value, onChange }: WidgetSettingsProps
   const settings = useSettings();
   const defaultLocation = settings.data?.weather.defaultLocation ?? null;
   const settingsUnit = settings.data?.general.temperatureUnit ?? 'C';
-  const { setDefaultLocation, isPending: savingDefault } = useSetDefaultLocation();
+  const defaultUsesDevice = settings.data?.weather.defaultUsesDevice ?? false;
+  const { setDefaultLocation, setDefaultUsesDevice, isPending: savingDefault } = useSetDefaultLocation();
+  const thisPc = weatherThisPc.use();
+  // "A place" is shown while one is being searched for, before this PC has one.
+  const [choosingThisPcPlace, setChoosingThisPcPlace] = useState(false);
+  const thisPcChoice = choosingThisPcPlace || thisPc?.kind === 'place' ? 'place' : thisPc?.kind === 'device' ? 'device' : 'same';
 
   const update = (patch: Partial<WeatherConfig>) => onChange({ ...value, ...patch });
 
   const makeDefault = async (place: GeoPlace) => {
     const previous = defaultLocation;
+    // A default place replaces "every PC uses its own location"; Undo brings either back.
+    const previousUsesDevice = defaultUsesDevice;
     try {
       await setDefaultLocation(place);
       toastUndo(`${place.name} is now your default location.`, {
         onUndo: async () => {
-          await setDefaultLocation(previous);
+          if (previousUsesDevice && previous === null) await setDefaultUsesDevice(true);
+          else await setDefaultLocation(previous);
         },
       });
     } catch {
@@ -92,11 +103,17 @@ export default function WeatherSettings({ value, onChange }: WidgetSettingsProps
         </div>
       ) : (
         <p className={styles.note}>
-          {defaultLocation ? (
+          {thisPc?.kind === 'place' ? (
+            <>
+              Using this PC's location, <strong>{describe(thisPc.place)}</strong>.
+            </>
+          ) : thisPc?.kind === 'device' ? (
+            "Using this PC's own position (set below)."
+          ) : defaultLocation ? (
             <>
               Using your default location, <strong>{describe(defaultLocation)}</strong>.
             </>
-          ) : value.useDeviceLocation ? (
+          ) : value.useDeviceLocation || defaultUsesDevice ? (
             "Using this device's location."
           ) : (
             'No location yet. Search above, or use this device’s location.'
@@ -130,6 +147,63 @@ export default function WeatherSettings({ value, onChange }: WidgetSettingsProps
           update({ useDeviceLocation: checked });
         }}
       />
+
+      <div className={styles.group} role="group" aria-labelledby="pt-weather-defaults">
+        <p id="pt-weather-defaults" className={styles.groupLabel}>
+          Default for every PC, and this PC
+        </p>
+        <Switch
+          label="Every PC uses its own location by default"
+          description="For widgets without a location of their own, instead of one default place. Each browser asks first."
+          checked={defaultUsesDevice}
+          onCheckedChange={(on) => {
+            if (on) allowLocationPrompt();
+            void setDefaultUsesDevice(on).catch(() => {
+              // Reported by useUpdateSettings.
+            });
+          }}
+        />
+        <Field
+          label="On this PC"
+          help="Overrides the default on this PC only, for a laptop that travels. Saved in this browser. A widget's own location still comes first."
+        >
+          <SegmentedControl
+            value={thisPcChoice}
+            onValueChange={(choice) => {
+              if (choice === 'same') {
+                setChoosingThisPcPlace(false);
+                weatherThisPc.write(null);
+              } else if (choice === 'device') {
+                setChoosingThisPcPlace(false);
+                allowLocationPrompt();
+                weatherThisPc.write({ kind: 'device' });
+              } else {
+                setChoosingThisPcPlace(true);
+              }
+            }}
+            options={[
+              { value: 'same', label: 'Same as every PC' },
+              { value: 'device', label: "This PC's location" },
+              { value: 'place', label: 'A place' },
+            ]}
+          />
+        </Field>
+        {thisPcChoice === 'place' ? (
+          <>
+            {thisPc?.kind === 'place' ? (
+              <p className={styles.note}>
+                On this PC: <strong>{describe(thisPc.place)}</strong>.
+              </p>
+            ) : null}
+            <LocationSearch
+              onSelect={(place) => {
+                setChoosingThisPcPlace(false);
+                weatherThisPc.write({ kind: 'place', place });
+              }}
+            />
+          </>
+        ) : null}
+      </div>
 
       <div className={styles.group} role="group" aria-labelledby="pt-weather-show">
         <p id="pt-weather-show" className={styles.groupLabel}>

@@ -105,6 +105,11 @@ export type GeocodeQuery = z.output<typeof GeocodeQuerySchema>;
 export const WeatherSettingsSchema = z
   .object({
     defaultLocation: GeoPlaceSchema.nullable().default(null),
+    /**
+     * With no default place, every browser uses its own position as the default ("This device's
+     * location"). A PC may override the default (web `widgets/weather/thisPc.ts`).
+     */
+    defaultUsesDevice: z.boolean().default(false),
   })
   .strict();
 export type WeatherSettings = z.output<typeof WeatherSettingsSchema>;

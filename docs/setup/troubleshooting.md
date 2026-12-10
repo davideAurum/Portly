@@ -269,8 +269,9 @@ especially on 4K or high-DPI screens:
 
 - **Frosted glass** (**Settings → Appearance**) blurs your photo live behind widgets, menus and
   the header, and the graphics card redraws that blur whenever anything on the page moves. It is
-  off unless you turned it on, and it is saved per browser (the Pages site and `localhost:5757`
-  each have their own). Turn it off if the page or the mouse stutters.
+  off unless you turned it on, and one switch covers every PC. Turn it off if the page or the mouse
+  stutters, or set **Frosted glass on this PC** to **Off** to turn it off on this PC only (saved in
+  this browser).
 - A photo's **Blur** is prepared once, so any value is fine. The page only uses a live blur for a
   moment while the photo loads or while you drag the slider.
 - A new background keeps only the first frame of an animated image and is stored at your

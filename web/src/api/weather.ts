@@ -108,7 +108,16 @@ export function defaultLocationPatch(place: GeoPlace | null): SettingsPatch {
   };
   // MergePatch<Settings> types nullable objects as whole values; the nested nulls are valid RFC
   // 7396 deletions (the server and the optimistic cache update both apply them as such).
-  return { weather: { defaultLocation } } as unknown as SettingsPatch;
+  // A default place replaces "each device's own location" as the default.
+  return { weather: { defaultLocation, defaultUsesDevice: false } } as unknown as SettingsPatch;
+}
+
+/**
+ * Makes each device's own position the default every browser shares (`on`), which replaces a
+ * default place, or turns that off again.
+ */
+export function defaultUsesDevicePatch(on: boolean): SettingsPatch {
+  return on ? { weather: { defaultUsesDevice: true, defaultLocation: null } } : { weather: { defaultUsesDevice: false } };
 }
 
 /** `PATCH /api/settings {weather: {defaultLocation}}` (optimistic, toast on failure). */
@@ -117,5 +126,6 @@ export function useSetDefaultLocation() {
   return {
     ...update,
     setDefaultLocation: (place: GeoPlace | null) => update.mutateAsync(defaultLocationPatch(place)),
+    setDefaultUsesDevice: (on: boolean) => update.mutateAsync(defaultUsesDevicePatch(on)),
   };
 }

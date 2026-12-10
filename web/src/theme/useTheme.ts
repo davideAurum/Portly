@@ -11,7 +11,7 @@ import { useMediaQuery } from '../lib/useMediaQuery.ts';
 import { useAssetUrl } from '../static/assets.ts';
 import { applyTheme, backdropImageUrl, resolveColorScheme } from './applyTheme.ts';
 import { bakeBlurredBackdrop, currentViewport, type BakeViewport } from './backdropBake.ts';
-import { useFrostedGlass } from './glassPreference.ts';
+import { effectiveFrostedGlass, frostedGlassOverride } from './glassPreference.ts';
 
 const DEFAULT_THEME: Theme = ThemeSchema.parse({});
 
@@ -36,7 +36,7 @@ export function useApplyTheme(): Theme {
   const imageUrl = useAssetUrl(imagePath);
   const blur = appearance?.background.type === 'image' ? appearance.background.blur : 0;
   const baked = useBakedBackdrop(imageUrl, blur);
-  const frostedGlass = useFrostedGlass();
+  const frostedGlass = effectiveFrostedGlass(settings.data?.general.frostedGlass, frostedGlassOverride.use());
   useEffect(() => {
     if (appearance) applyTheme(appearance, document.documentElement, { bakedBackdrop: baked, frostedGlass });
   }, [appearance, imageUrl, baked, frostedGlass]);

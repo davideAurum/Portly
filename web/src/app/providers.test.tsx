@@ -89,7 +89,8 @@ describe('persisted cache size (WEB-1, DOS-3)', () => {
 
   it('on a storage quota error drops the oldest queries until the snapshot fits', async () => {
     const written: string[] = [];
-    const quota = 2_000;
+    // Room for the settings, not for the 3,000-character query.
+    const quota = 2_500;
     const storage = {
       setItem: (_key: string, value: string) => {
         if (value.length > quota) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');

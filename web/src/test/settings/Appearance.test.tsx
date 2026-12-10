@@ -62,26 +62,35 @@ describe('Appearance settings', () => {
     expect(screen.queryByText('Choose an image or drop it here')).toBeNull();
   });
 
-  it('frosted glass is off by default and is a setting of this browser, not of the synced theme', async () => {
+  it('frosted glass is one setting for every PC, outside the synced theme, and this PC may override it', async () => {
     const server = createFakeServer([]);
     server.settings.appearance.background = { type: 'image', uploadId: '8f654906-1111-4111-8111-111111111111', blur: 0, dim: 0.2 };
-    const { requestsTo } = renderWithProviders(<WithTheme />, { apiMocks: server.mocks });
+    renderWithProviders(<WithTheme />, { apiMocks: server.mocks });
     const user = userEvent.setup();
     const toggle = await screen.findByRole('switch', { name: /Frosted glass/ });
     expect(toggle).not.toBeChecked();
     await waitFor(() => expect(document.documentElement.getAttribute('data-glass')).toBe('clear'));
 
+    // Every PC: saved in general settings, never in the theme.
     await user.click(toggle);
     await waitFor(() => expect(document.documentElement.getAttribute('data-glass')).toBe('frosted'));
-    expect(window.localStorage.getItem('portly:frosted-glass')).toBe('1');
+    await waitFor(() => expect(server.settings.general.frostedGlass).toBe(true));
+    expect(server.settings.appearance).not.toHaveProperty('frostedGlass');
+    expect(window.localStorage.getItem('portly:frosted-glass')).toBeNull();
 
-    // Reset appearance turns it off too.
+    // This PC turns it off for itself only.
+    await user.click(screen.getByRole('radio', { name: 'Off' }));
+    await waitFor(() => expect(document.documentElement.getAttribute('data-glass')).toBe('clear'));
+    expect(window.localStorage.getItem('portly:frosted-glass')).toBe('0');
+    expect(server.settings.general.frostedGlass).toBe(true);
+    expect(screen.getByText(/Now off here\./)).toBeInTheDocument();
+
+    // Reset appearance turns it off everywhere and drops this PC's override.
     await user.click(screen.getByRole('button', { name: 'Reset appearance to defaults' }));
     expect(window.localStorage.getItem('portly:frosted-glass')).toBeNull();
+    expect(screen.getByRole('radio', { name: 'Same as every PC' })).toBeChecked();
+    await waitFor(() => expect(server.settings.general.frostedGlass).toBe(false));
     expect(toggle).not.toBeChecked();
-    await waitFor(() => expect(requestsTo('PATCH /api/settings')).toHaveLength(1));
-    expect(requestsTo('PATCH /api/settings')[0]!.body).toEqual({ appearance: null });
-    expect(server.settings.appearance).not.toHaveProperty('frostedGlass');
   });
 
   it('edits gradient stops within the 2–5 bounds', async () => {
@@ -97,14 +106,14 @@ describe('Appearance settings', () => {
     await waitFor(() => expect((server.settings.appearance.background as { stops: unknown[] }).stops).toHaveLength(5));
   });
 
-  it('resets appearance to the defaults with a null patch', async () => {
+  it('resets appearance to the defaults with a null patch, and frosted glass off', async () => {
     const server = createFakeServer([]);
     server.settings.appearance = { ...server.settings.appearance, mode: 'dark', radius: 3 };
     const { requestsTo } = renderWithProviders(<WithTheme />, { apiMocks: server.mocks });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Reset appearance to defaults' }));
     await waitFor(() => expect(requestsTo('PATCH /api/settings')).toHaveLength(1));
-    expect(requestsTo('PATCH /api/settings')[0]!.body).toEqual({ appearance: null });
+    expect(requestsTo('PATCH /api/settings')[0]!.body).toEqual({ appearance: null, general: { frostedGlass: false } });
     await waitFor(() => expect(server.settings.appearance.mode).toBe('system'));
   });
 
