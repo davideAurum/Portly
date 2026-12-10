@@ -2100,6 +2100,9 @@ date and the outcome once a row has been run for real.
 
 ### Revisit after phase 6
 
+- **A better Microsoft sign-in** (a built-in client ID, popup and `login_hint`, a Windows broker
+  spike); recorded 2026-12-10 in [design/microsoft-sign-in.md](design/microsoft-sign-in.md).
+
 - **Several Windows accounts on one PC, each with its own Portly server.** Today one account per
   PC runs Portly: the port, the task name `\Portly Server`, the static build's probe address and
   the installers' "already running" check are shared, and §4.1 trusts every local account. In
