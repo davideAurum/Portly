@@ -2046,9 +2046,14 @@ build and tests). Statuses: `disabled` (hybrid off), `framed`, `idle` (not check
   `connected` (a pending switch is withdrawn only for the instance the page booted with; another instance, paired
   since in another tab, has other data and switches with `other-server`); 401 → `revoked`, compare-and-clear the
   record / and switch. A server-backend page `reconnecting` for 45 s (`GRACE_MS`, permission waits excluded; a hidden
-  tab re-probes when visible first) switches to the browser, writing `lastMode = 'browser'`, once no tab has seen the
-  server within the grace; while another tab has, it keeps reconnecting. Every healthy probe of the paired server
-  writes `lastServerSeenAt` (≤ once a minute) and `lastMode = 'server'`.
+  tab re-probes when visible first) becomes **away** (`state.away`) once no tab has seen the server within the grace;
+  while another tab has, it keeps reconnecting. It never switches to the browser's own copy for that (B.11 phase 2,
+  since 0.2.0-alpha.12): it keeps the last view (the persisted query cache), read-only, and probes with the backoff
+  until the server answers, then carries on as `connected` with no reload. While away, `app/StatusBanners.tsx` shows
+  "Your main PC isn't answering" ("Portly on this PC isn't answering" for a paired browser) with **Check again**,
+  and a change fails at once (Transport below). A browser whose last page load fell back before that version still
+  has `lastMode = 'browser'` and starts on its own copy until the server answers once. Every healthy probe of the
+  paired server writes `lastServerSeenAt` (≤ once a minute) and `lastMode = 'server'`.
 - *Pairing*: `startPairing()` needs a fresh healthy probe, stores a new nonce (32 random bytes) in sessionStorage and
   navigates this tab to `<appUrl>#/pair?nonce=…` (§10.5). `disconnect()`: best-effort `DELETE /api/pairing` (3 s in
   all), sent only after `GET /api/health` shows the paired `instanceId` (otherwise the pairing is cleared locally
@@ -2070,9 +2075,11 @@ it: Portly's own page is always the server's version.
 
 **Transport (`localServer/transport.ts`).** `api()` calls `pagesFetch(path, init)` in the Pages build (dynamic import,
 so the server bundle never contains it). Browser backend → `staticFetch`. Server backend → wait for
-`whenServerReady(signal)` (resolves when connected, waits while checking/reconnecting/waiting for the permission,
-rejects with `ServerModeEndedError extends TypeError` once a switch to the browser is requested — `api()` maps it to
-`network_error`), then `fetch(<origin><path>)` with `mode: 'cors'`, `credentials: 'omit'`, `X-Portly: 1`,
+`whenServerReady(signal, { write })` (resolves when connected, waits while checking/reconnecting/waiting for the
+permission, rejects with `ServerModeEndedError extends TypeError` once a switch to the browser is requested — `api()`
+maps it to `network_error`; a write, any method but GET or HEAD, rejects with `ServerAwayError` while the server is
+away, which `api()` also maps to `network_error` without recording a failure, and `unreachableCopy()` words as
+"…isn't answering, so changes can't be saved right now"; reads keep waiting, so the last view stays), then `fetch(<origin><path>)` with `mode: 'cors'`, `credentials: 'omit'`, `X-Portly: 1`,
 `X-Portly-Token` and `targetAddressSpace: 'loopback'`, with no extra timeout (the origin and the secret come from the
 controller's `link()`: for Portly on another PC its address, `X-Portly-Device` and no `targetAddressSpace`). Any
 response reports liveness; a `TypeError` from that fetch makes the controller probe; so does 401 `pairing_required`

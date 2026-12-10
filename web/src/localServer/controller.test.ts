@@ -39,6 +39,7 @@ import {
   PERMISSION_WAIT_MS,
   PROBE_TIMEOUT_MS,
   RECONNECT_INTERVAL_MS,
+  ServerAwayError,
   ServerModeEndedError,
   createLocalServerController,
 } from './controller.ts';
@@ -87,6 +88,7 @@ function deferred(): { handler: Handler; resolve(res: Response): void; reject(er
 }
 
 const status = (h: Harness) => h.controller.getState().status;
+const away = (h: Harness) => h.controller.getState().away === true;
 const toast = (h: Harness) => h.session.getItem(MODE_SWITCH_TOAST_KEY);
 
 describe('when it probes', () => {
@@ -412,21 +414,56 @@ describe('grace of a server-backend page', () => {
     return h;
   }
 
-  it('re-probes every 2 s and switches to the browser after 45 s', async () => {
+  it('re-probes every 2 s, is away after 45 s, and never switches to the browser', async () => {
     const h = await reconnectingPage();
     const before = h.server.fetch.mock.calls.length;
     await advance(RECONNECT_INTERVAL_MS);
     expect(h.server.fetch.mock.calls.length).toBe(before + 1);
     await advance(GRACE_MS - 2 * RECONNECT_INTERVAL_MS);
-    expect(h.reload).not.toHaveBeenCalled();
+    expect(away(h)).toBe(false);
     await advance(2 * RECONNECT_INTERVAL_MS);
-    expect(h.reload).toHaveBeenCalledTimes(1);
-    expect(toast(h)).toBe('browser:unreachable');
-    // Last seen at START, more than the grace ago: the next load starts on the browser.
-    expect(h.store.lastMode()).toBe('browser');
+    expect(h.controller.getState()).toMatchObject({ status: 'reconnecting', away: true, pendingSwitch: null });
+    await advance(10 * 60_000);
+    expect(h.reload).not.toHaveBeenCalled();
+    expect(toast(h)).toBeNull();
+    // The next load starts on the server too, and shows the last view.
+    expect(h.store.lastMode()).toBe('server');
+    expect(h.store.nextBootBackend(Date.now())).toBe('server');
   });
 
-  it('keeps reconnecting while another tab saw the server within the grace, then switches for good', async () => {
+  it('while away probes with the backoff, not every 2 s', async () => {
+    const h = await reconnectingPage();
+    await advance(GRACE_MS + RECONNECT_INTERVAL_MS);
+    expect(away(h)).toBe(true);
+    // Every 2 s would be 32 probes in the next minute; the backoff (5, 10, 20, 30 s) makes it a few.
+    const probes = () => h.server.fetch.mock.calls.filter(([url]) => String(url).endsWith('/api/health')).length;
+    const before = probes();
+    await advance(65_000);
+    expect(probes() - before).toBeGreaterThanOrEqual(3);
+    expect(probes() - before).toBeLessThanOrEqual(5);
+    // A long spell: one probe a minute.
+    const later = probes();
+    await advance(10 * 60_000);
+    expect(probes() - later).toBeLessThanOrEqual(11);
+  });
+
+  it('comes back by itself when the server answers again, and Check again probes at once', async () => {
+    const h = await reconnectingPage();
+    await advance(GRACE_MS + RECONNECT_INTERVAL_MS);
+    expect(away(h)).toBe(true);
+    const before = h.server.fetch.mock.calls.length;
+    h.controller.actions.checkNow();
+    await flush();
+    expect(h.server.fetch.mock.calls.length).toBeGreaterThan(before);
+    expect(h.controller.getState()).toMatchObject({ status: 'reconnecting', away: true });
+    h.server.health = healthy();
+    h.controller.actions.checkNow();
+    await flush();
+    expect(h.controller.getState()).toMatchObject({ status: 'connected', away: false });
+    expect(h.reload).not.toHaveBeenCalled();
+  });
+
+  it('keeps reconnecting while another tab saw the server within the grace, then is away', async () => {
     const h = await reconnectingPage();
     const ready = vi.fn();
     const failed = vi.fn();
@@ -441,15 +478,15 @@ describe('grace of a server-backend page', () => {
     expect(h.controller.getState()).toMatchObject({ status: 'reconnecting', pendingSwitch: null });
     expect(failed).not.toHaveBeenCalled();
     expect(h.store.lastMode()).toBe('server');
-    // Nobody has seen it for the grace: the switch, its toast and the next load agree.
+    expect(away(h)).toBe(false);
+    // Nobody has seen it for the grace: away, and reads still wait for it.
     await advance(seenAt + GRACE_MS - Date.now() - 1);
-    expect(h.reload).not.toHaveBeenCalled();
+    expect(away(h)).toBe(false);
     await advance(RECONNECT_INTERVAL_MS);
-    expect(h.reload).toHaveBeenCalledTimes(1);
-    expect(toast(h)).toBe('browser:unreachable');
-    expect(h.store.lastMode()).toBe('browser');
-    expect(h.store.nextBootBackend(Date.now())).toBe('browser');
-    expect(failed).toHaveBeenCalledWith(expect.any(ServerModeEndedError));
+    expect(away(h)).toBe(true);
+    expect(h.reload).not.toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
+    expect(ready).not.toHaveBeenCalled();
   });
 
   it('a hidden tab back after the grace keeps reconnecting too while another tab saw the server', async () => {
@@ -480,18 +517,18 @@ describe('grace of a server-backend page', () => {
     expect(h.reload).not.toHaveBeenCalled();
   });
 
-  it('a hidden tab re-probes once it is visible before switching', async () => {
+  it('a hidden tab re-probes once it is visible before it is away', async () => {
     const h = await reconnectingPage();
     h.page.emit('hidden');
     await advance(GRACE_MS + 30_000);
-    expect(h.reload).not.toHaveBeenCalled();
+    expect(away(h)).toBe(false);
     expect(status(h)).toBe('reconnecting');
     const before = h.server.fetch.mock.calls.length;
     h.page.emit('visible');
     await flush();
     expect(h.server.fetch.mock.calls.length).toBe(before + 1);
-    expect(h.reload).toHaveBeenCalledTimes(1);
-    expect(toast(h)).toBe('browser:unreachable');
+    expect(away(h)).toBe(true);
+    expect(h.reload).not.toHaveBeenCalled();
   });
 
   it('a hidden tab that finds the server again stays', async () => {
@@ -517,18 +554,19 @@ describe('grace of a server-backend page', () => {
     await advance(PERMISSION_WAIT_MS);
     expect(status(h)).toBe('waiting-permission');
     await advance(200_000);
-    // Never aborted, nothing else scheduled, no switch.
+    // Never aborted, nothing else scheduled, not away.
     expect(slow.signal()?.aborted).toBe(false);
-    expect(h.reload).not.toHaveBeenCalled();
+    expect(away(h)).toBe(false);
     slow.reject(new TypeError('Failed to fetch'));
     h.server.health = down;
     await flush();
     expect(status(h)).toBe('reconnecting');
     // 13 s of grace used before the wait.
     await advance(GRACE_MS - 13_000 - 2 * RECONNECT_INTERVAL_MS);
-    expect(h.reload).not.toHaveBeenCalled();
+    expect(away(h)).toBe(false);
     await advance(3 * RECONNECT_INTERVAL_MS);
-    expect(h.reload).toHaveBeenCalledTimes(1);
+    expect(away(h)).toBe(true);
+    expect(h.reload).not.toHaveBeenCalled();
   });
 });
 
@@ -657,7 +695,7 @@ describe('probe intervals', () => {
     }
   });
 
-  it('a hidden tab probes at most once a minute (reconnecting too), and at once when visible again (then the grace decides)', async () => {
+  it('a hidden tab probes at most once a minute (reconnecting too), and at once when visible again (then it is away)', async () => {
     const h = await start(harness({ paired: true, backend: 'server' }));
     const times: number[] = [];
     h.server.fetch.mockImplementation(async (url: string) => {
@@ -676,9 +714,9 @@ describe('probe intervals', () => {
     h.page.emit('visible');
     await flush();
     expect(times).toEqual([Date.now() - START]);
-    // Gone since the first failed probe, more than the grace ago: the page switches now.
-    expect(h.reload).toHaveBeenCalledTimes(1);
-    expect(toast(h)).toBe('browser:unreachable');
+    // Gone since the first failed probe, more than the grace ago: away now, and no switch.
+    expect(away(h)).toBe(true);
+    expect(h.reload).not.toHaveBeenCalled();
   });
 
   it('a permission or pairing change resets the backoff too', async () => {
@@ -936,14 +974,27 @@ describe('whenServerReady', () => {
     await expect(h.controller.whenServerReady()).rejects.toBeInstanceOf(ServerModeEndedError);
   });
 
-  it('rejects after the grace', async () => {
+  it('after the grace a read keeps waiting and a write rejects with ServerAwayError', async () => {
     const h = harness({ paired: true, backend: 'server' });
     h.server.health = down;
     await start(h);
-    const pending = h.controller.whenServerReady();
-    pending.catch(() => {});
+    const read = vi.fn();
+    const readFailed = vi.fn();
+    void h.controller.whenServerReady().then(read, readFailed);
+    const write = h.controller.whenServerReady(null, { write: true });
+    write.catch(() => {});
     await advance(GRACE_MS + RECONNECT_INTERVAL_MS);
-    await expect(pending).rejects.toBeInstanceOf(ServerModeEndedError);
+    // The write that waited through the grace fails once away, and so does a new one at once.
+    await expect(write).rejects.toBeInstanceOf(ServerAwayError);
+    await expect(h.controller.whenServerReady(null, { write: true })).rejects.toBeInstanceOf(ServerAwayError);
+    expect(read).not.toHaveBeenCalled();
+    expect(readFailed).not.toHaveBeenCalled();
+    // Back: the read goes through, and so does a write.
+    h.server.health = healthy();
+    h.controller.actions.checkNow();
+    await flush();
+    expect(read).toHaveBeenCalledTimes(1);
+    await expect(h.controller.whenServerReady(null, { write: true })).resolves.toBeUndefined();
   });
 
   it("rejects with the signal's reason when it aborts, and stops listening", async () => {
@@ -1494,7 +1545,7 @@ describe('diagnostic events', () => {
     expect(find(h, 'hybrid status changed')).toEqual([expect.objectContaining({ level: 'info', fields: expect.objectContaining({ to: 'incompatible', reason: 'incompatible' }) })]);
   });
 
-  it('a server-backend page: losing the server, the grace, and the switch to the browser', async () => {
+  it('a server-backend page: losing the server, the grace, and away (no switch)', async () => {
     const h = await start(harness({ paired: true, backend: 'server' }));
     h.server.health = down;
     h.controller.reportNetworkFailure();
@@ -1505,10 +1556,8 @@ describe('diagnostic events', () => {
     expect(find(h, 'probe result').map((event) => event.level)).toEqual(['debug', 'debug']);
     await advance(GRACE_MS + RECONNECT_INTERVAL_MS);
     expect(find(h, 'reconnect grace ended')).toEqual([expect.objectContaining({ level: 'warn', fields: expect.objectContaining({ reason: 'expired' }) })]);
-    expect(find(h, 'backend switch requested')).toEqual([expect.objectContaining({ level: 'info', fields: { target: 'browser', reason: 'unreachable' } })]);
-    expect(find(h, 'backend switch performed')).toEqual([expect.objectContaining({ level: 'info', fields: { target: 'browser', reason: 'unreachable', kind: 'idle' } })]);
-    // Recorded before the reload.
-    expect(h.events.at(-1)?.msg).toBe('backend switch performed');
+    expect(find(h, 'backend switch requested')).toEqual([]);
+    expect(find(h, 'backend switch performed')).toEqual([]);
   });
 
   it('the grace ends when the server answers again', async () => {

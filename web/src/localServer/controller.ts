@@ -17,7 +17,7 @@
  *   ({@link ABSENT_EVENT_PROBE_MS}): the browser prints every failed request in its console, and
  *   a browser-only PC would print one each time the tab comes to the front;
  * - paired: on boot, then every 30 s while connected (skipped while the server answered requests
- *   in the last 30 s), every 2 s while reconnecting, else with a 5→10→20→30→60 s backoff that
+ *   in the last 30 s), every 2 s while reconnecting (until away), else with a 5→10→20→30→60 s backoff that
  *   visibility, focus, `online`, permission and pairing changes and `checkNow()` reset. While the
  *   tab is hidden, at most once a minute (still often enough to know when the server went away,
  *   which the grace below counts from); at once when it is visible again.
@@ -29,7 +29,7 @@
  *
  * | Probe result                        | B = browser                     | B = server                    |
  * | ----------------------------------- | ------------------------------- | ----------------------------- |
- * | unreachable / not Portly          | `absent`                        | `reconnecting` (grace)        |
+ * | unreachable / not Portly          | `absent`                        | `reconnecting`, then `away`   |
  * | permission denied                   | `blocked`                       | switch → browser (`blocked`)  |
  * | apiVersion ≠ ours                   | `incompatible`                  | switch → browser              |
  * | healthy, not paired                 | `unpaired`                      | switch → browser              |
@@ -42,10 +42,13 @@
  * so the page switches (`other-server`) rather than mixing the two.
  *
  * A server-backend page that stays `reconnecting` for {@link GRACE_MS} (not counting time spent
- * waiting for the permission prompt) switches to the browser, once no tab has seen the server for
- * as long either; a hidden tab first re-probes once it is visible again. Requests of a
- * server-backend page wait for `connected` through `whenServerReady` and fail with
- * {@link ServerModeEndedError} once a switch away is requested.
+ * waiting for the permission prompt) becomes `away`, once no tab has seen the server for as long
+ * either; a hidden tab first re-probes once it is visible again. It never switches to the browser's
+ * own copy for that (ARCHITECTURE §16, B.11): it shows the last view read-only and probes with the
+ * backoff until the server answers. Requests of a server-backend page wait for `connected` through
+ * `whenServerReady` (a change fails with {@link ServerAwayError} while away) and fail with
+ * {@link ServerModeEndedError} once a switch away is requested (the server refused this browser,
+ * speaks another API version, or the browser blocks it).
  *
  * A switch reloads on its own only when the hints it writes make the next load start on the
  * other backend (storage may refuse them): otherwise the reload would come back to this backend
@@ -157,6 +160,19 @@ export class ServerModeEndedError extends TypeError {
   }
 }
 
+/**
+ * A change (any request but GET or HEAD) on a server-backend page whose server is away: the page
+ * shows the last view read-only, so the request fails at once instead of waiting (ARCHITECTURE §16).
+ * Matched by name in `api/client.ts`.
+ */
+export class ServerAwayError extends TypeError {
+  override name = 'ServerAwayError';
+
+  constructor(message = "Portly isn't answering right now, so changes can't be saved") {
+    super(message);
+  }
+}
+
 export interface LocalServerControllerDeps {
   /** Origin of the Portly server on this PC (`LOCAL_SERVER_ORIGIN`); `''` disables the controller. */
   origin: string;
@@ -226,9 +242,10 @@ export interface HybridController extends LocalServerController {
    * Resolves once the server is connected; waits while a server-backend page is checking,
    * reconnecting or waiting for the permission; rejects with {@link ServerModeEndedError} once a
    * switch to the browser is requested (or on a browser-backend page), and with the signal's
-   * reason when it aborts.
+   * reason when it aborts. A `write` (a change) rejects with {@link ServerAwayError} once the
+   * server is away instead of waiting.
    */
-  whenServerReady(signal?: AbortSignal | null): Promise<void>;
+  whenServerReady(signal?: AbortSignal | null, options?: { write?: boolean }): Promise<void>;
   /** The server answered a request (any status): it is alive. */
   reportResponse(): void;
   /** A request of this server-backend page failed at the network level: probe now. */
@@ -308,6 +325,8 @@ const NEEDS_ATTENTION: ReadonlySet<LocalServerStatus> = new Set(['blocked', 'inc
 const WAITING_STATUSES: ReadonlySet<LocalServerStatus> = new Set(['idle', 'checking', 'reconnecting', 'waiting-permission']);
 /** Statuses `unreachableReason` explains (and `checking`, which re-probes from one): every other one clears it. */
 const UNREACHABLE_REASON_STATUSES: ReadonlySet<LocalServerStatus> = new Set(['absent', 'reconnecting', 'checking']);
+/** Statuses that keep `away` set: reconnecting, and a probe or the permission prompt in between. */
+const AWAY_STATUSES: ReadonlySet<LocalServerStatus> = new Set(['reconnecting', 'checking', 'waiting-permission']);
 /** Statuses from which pairing can start (the server answered and speaks our API version). */
 const PAIRABLE_STATUSES: ReadonlySet<LocalServerStatus> = new Set(['unpaired', 'revoked', 'other-server', 'connected']);
 
@@ -356,6 +375,7 @@ export function createLocalServerController(deps: LocalServerControllerDeps): Hy
     permission: null,
     manual: false,
     unreachableReason: null,
+    away: false,
   } satisfies LocalServerState);
 
   const listeners = new Set<() => void>();
@@ -450,6 +470,8 @@ export function createLocalServerController(deps: LocalServerControllerDeps): Hy
     const next: LocalServerState = { ...state, ...patch };
     // The reason explains the status it was found with (a later status change never leaves it behind).
     if (!UNREACHABLE_REASON_STATUSES.has(next.status)) next.unreachableReason = null;
+    // Away lasts while the page keeps trying (a probe or the permission prompt in between included).
+    if (!AWAY_STATUSES.has(next.status)) next.away = false;
     // Without a record, another PC's address only explains a `revoked` status (the record just went).
     if (record === null && next.status !== 'revoked') next.remoteOrigin = null;
     const keys = Object.keys(next) as (keyof LocalServerState)[];
@@ -488,7 +510,8 @@ export function createLocalServerController(deps: LocalServerControllerDeps): Hy
     // Not paired: probes follow page events only.
     if (record === null) return;
     if (state.status === 'connected') return schedule(CONNECTED_INTERVAL_MS);
-    if (state.status === 'reconnecting') return schedule(RECONNECT_INTERVAL_MS);
+    // Away (past the grace): the backoff below, so a PC that stays off costs few failed requests.
+    if (state.status === 'reconnecting' && state.away !== true) return schedule(RECONNECT_INTERVAL_MS);
     const delay = BACKOFF_MS[Math.min(backoffStep, BACKOFF_MS.length - 1)] ?? CONNECTED_INTERVAL_MS;
     backoffStep += 1;
     schedule(delay);
@@ -806,7 +829,11 @@ export function createLocalServerController(deps: LocalServerControllerDeps): Hy
     scheduleNext();
   }
 
-  /** A server-backend page lost the server: reconnect, and give up after the grace. */
+  /**
+   * A server-backend page lost the server: reconnect, and after the grace mark the page away. It
+   * never switches to the browser's own copy for this (ARCHITECTURE §16): it keeps the last view,
+   * read-only, and keeps probing (the backoff) until the server answers again.
+   */
   function reconnecting(at: number, cause: StatusCause, unreachableReason: LocalServerUnreachableReason | null): void {
     if (graceStart === null) {
       graceStart = at;
@@ -814,16 +841,16 @@ export function createLocalServerController(deps: LocalServerControllerDeps): Hy
       diag('warn', 'reconnect grace started', { reason: cause.reason, graceMs: GRACE_MS });
     }
     update({ status: 'reconnecting', unreachableReason }, cause);
-    if (graceElapsed(at) < GRACE_MS || switchRequest !== null) return;
+    if (state.away === true || graceElapsed(at) < GRACE_MS) return;
     // A hidden tab may have been asleep: it re-probes once it is visible before giving up.
     if (!deps.page.visible()) return diag('debug', 'reconnect grace over, waiting until the tab is visible', { graceMs: graceElapsed(at) });
     // Another tab reached the server within the grace (this page's own sightings are older): it is
-    // likely back, and the next load would start on it anyway. Keep reconnecting until nobody has
-    // seen it for the grace, so that the switch, its toast and the next load all say `browser`.
+    // likely back. Keep reconnecting until nobody has seen it for the grace.
     const seen = store.lastServerSeenAt();
     if (seen !== null && at - seen < GRACE_MS) return diag('debug', 'reconnect grace over, another tab saw the server recently', { graceMs: graceElapsed(at) });
     diag('warn', 'reconnect grace ended', { reason: 'expired', graceMs: graceElapsed(at) });
-    requestModeSwitch('browser', 'unreachable');
+    backoffStep = 0;
+    update({ away: true });
   }
 
   /** Writes that the paired server answered (at most once a minute). */
@@ -1109,22 +1136,25 @@ export function createLocalServerController(deps: LocalServerControllerDeps): Hy
 
   // -- whenServerReady ---------------------------------------------------------------------
 
-  function readiness(): 'ready' | 'wait' | 'ended' {
+  function readiness(write: boolean): 'ready' | 'wait' | 'ended' | 'away' {
     if (deps.backend !== 'server' || stopped || reloading || switchRequest?.target === 'browser') return 'ended';
     if (state.status === 'connected') return 'ready';
-    return WAITING_STATUSES.has(state.status) ? 'wait' : 'ended';
+    if (!WAITING_STATUSES.has(state.status)) return 'ended';
+    return write && state.away === true ? 'away' : 'wait';
   }
 
-  function whenServerReady(signal?: AbortSignal | null): Promise<void> {
+  function whenServerReady(signal?: AbortSignal | null, options: { write?: boolean } = {}): Promise<void> {
+    const write = options.write === true;
     return new Promise<void>((resolve, reject) => {
       const done = (): boolean => {
         if (signal?.aborted) {
           reject(signal.reason ?? abortError());
           return true;
         }
-        const verdict = readiness();
+        const verdict = readiness(write);
         if (verdict === 'wait') return false;
         if (verdict === 'ready') resolve();
+        else if (verdict === 'away') reject(new ServerAwayError());
         else reject(new ServerModeEndedError());
         return true;
       };

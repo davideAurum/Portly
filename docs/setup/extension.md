@@ -228,7 +228,7 @@ With the launcher (Browser mode), prefer **the New Tab page** for startup: it al
 Portly on this PC to be started. When the browser has just opened, Portly is usually still
 starting. In a browser paired with Portly, the Pages site shows Portly's last saved data and
 uses Portly as soon as it answers (if Portly doesn't answer within about 45 seconds, the page
-reloads with this browser's copy and switches back by itself once Portly answers); in an
+says so and stays read-only until it does, then carries on by itself); in an
 unpaired browser it shows this browser's copy. *Portly on this PC* waits for it ("Starting
 Portly…"), while a plain `http://localhost:5757` page would show a connection error.
 

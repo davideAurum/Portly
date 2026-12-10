@@ -6,8 +6,9 @@
  * - Pages build, either backend: a backend switch waits for the page to be idle ("Switch now";
  *   switching reloads the page, so it waits while a dialog is open, the layout is edited or the
  *   user is typing in a field).
- * - `server` in the Pages build (Portly on this PC): reconnecting to it, with the last saved
- *   data shown (no Reload: the controller reconnects or switches by itself).
+ * - `server` in the Pages build (Portly on this PC or another): reconnecting to it, with the last
+ *   saved data shown (no Reload: the controller reconnects by itself); once it has been away for
+ *   the grace, "isn't answering" with Check again (the page is read-only until it is back).
  * - Every backend: the backend is unreachable (cached data is shown), and the credential vault is
  *   locked (§4.6 — accounts and Todoist are paused until it is reset in Settings → Accounts).
  * - `server` in the Pages build, connected: that server is an older version than this page. Last
@@ -82,6 +83,27 @@ function ServerBehindBanner({ serverVersion, place }: { serverVersion: string; p
   );
 }
 
+/**
+ * The server this page uses has not answered for the grace (ARCHITECTURE §16): the page keeps the
+ * last view, read-only, and reconnects by itself. Check again probes now.
+ */
+function ServerAwayBanner({ place, checking }: { place: string; checking: boolean }) {
+  const title = place === 'this PC' ? "Portly on this PC isn't answering" : "Your main PC isn't answering";
+  return (
+    <Banner
+      tone="warning"
+      title={title}
+      actions={
+        <Button size="sm" disabled={checking} onClick={() => localServerActions.checkNow()}>
+          {checking ? 'Checking…' : 'Check again'}
+        </Button>
+      }
+    >
+      You're seeing the last view, read-only: changes can't be saved until Portly on {place} is back. This page reconnects by itself when it is.
+    </Banner>
+  );
+}
+
 export function StatusBanners({ onAccountsPage }: { onAccountsPage: boolean }) {
   const caps = getCapabilities();
   const health = useHealth();
@@ -130,11 +152,19 @@ export function StatusBanners({ onAccountsPage }: { onAccountsPage: boolean }) {
     );
   }
 
+  if (caps.backend === 'server' && localServer.away === true) {
+    return (
+      <div className={styles.banners}>
+        <ServerAwayBanner place={place} checking={localServer.status === 'checking'} />
+      </div>
+    );
+  }
+
   if (caps.remoteServer && localServer.status === 'reconnecting') {
     return (
       <div className={styles.banners}>
         <Banner tone="warning" title={`Reconnecting to Portly on ${place} — showing the last saved data`}>
-          Portly on {place} stopped answering. If it doesn't come back soon, this page switches to the copy saved in this browser.
+          Portly on {place} stopped answering. This page reconnects by itself when it's back.
         </Banner>
       </div>
     );

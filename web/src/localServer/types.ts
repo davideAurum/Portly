@@ -22,7 +22,8 @@ import type { Backend } from '../capabilities.ts';
  * - `other-server`: a different Portly than the one this browser paired with answers;
  * - `incompatible`: the server speaks another API version (one of them needs an update);
  * - `connected`: the paired server answers;
- * - `reconnecting`: the paired server stopped answering on a server-backend page (grace period).
+ * - `reconnecting`: the paired server stopped answering on a server-backend page (`away` once it
+ *   stayed away for the grace period).
  */
 export const LOCAL_SERVER_STATUSES = [
   'disabled',
@@ -99,6 +100,13 @@ export interface LocalServerState {
    * status). Optional: states built without it (the store's inert default, tests) mean null.
    */
   unreachableReason?: LocalServerUnreachableReason | null;
+  /**
+   * A server-backend page whose server has not answered for the grace (`GRACE_MS`): it shows the
+   * last view, read-only (changes fail at once), and keeps checking until the server is back. Set
+   * only while `reconnecting` (or `checking` / `waiting-permission` from it). Optional: states
+   * built without it mean false.
+   */
+  away?: boolean;
 }
 
 export interface LocalServerActions {

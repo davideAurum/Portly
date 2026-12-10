@@ -109,7 +109,9 @@ function describeRemoteStatus(status: LocalServerStatus, state: LocalServerState
         ? 'This page uses Portly on your main PC: your settings, bookmarks, accounts, calendars, mail and feeds come from it. Google and Microsoft accounts are connected on the main PC.'
         : 'Portly on your main PC is ready. This page switches to it.';
     case 'reconnecting':
-      return "Portly on your main PC stopped answering. This page shows the last saved data and reconnects when it's back; if it stays away, the page switches to the copy saved in this browser.";
+      return state.away === true
+        ? "Your main PC isn't answering. This page shows the last view, read-only: changes can't be saved until it's back, and the page reconnects by itself when it is."
+        : "Portly on your main PC stopped answering. This page shows the last saved data and reconnects when it's back.";
     default:
       return describeStatus(status, { ...state, remoteOrigin: null });
   }
@@ -149,7 +151,9 @@ function describeStatus(status: LocalServerStatus, state: LocalServerState): Rea
         ? "This page uses Portly on this PC: your settings, bookmarks, accounts, calendars, mail and feeds come from it. Accounts are connected on Portly's own page."
         : 'Portly on this PC is ready. This page switches to it.';
     case 'reconnecting':
-      return "Portly on this PC stopped answering. This page shows the last saved data and reconnects when it's back; if it stays away, the page switches to the copy saved in this browser.";
+      return state.away === true
+        ? "Portly on this PC isn't answering. This page shows the last view, read-only: changes can't be saved until it's back, and the page reconnects by itself when it is."
+        : "Portly on this PC stopped answering. This page shows the last saved data and reconnects when it's back.";
   }
 }
 

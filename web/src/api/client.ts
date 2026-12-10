@@ -253,6 +253,15 @@ function switchingBackend(err: unknown): boolean {
   return nameOf(err) === 'ServerModeEndedError';
 }
 
+/**
+ * A change on a server-backend page whose server is away (`localServer/controller.ts`
+ * `ServerAwayError`, matched by name): the page is read-only on purpose, so no failure is recorded
+ * and the error says why.
+ */
+function serverAway(err: unknown): boolean {
+  return nameOf(err) === 'ServerAwayError';
+}
+
 // ---------------------------------------------------------------------------
 // Another PC whose device cookie stopped working
 // ---------------------------------------------------------------------------
@@ -322,6 +331,7 @@ export async function apiResponse(path: string, options: ApiRequestOptions = {})
     res = __PORTLY_STATIC__ ? await (await import('../localServer/transport.ts')).pagesFetch(path, init) : await fetch(path, init);
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
+    if (serverAway(err)) throw new ApiError(0, 'network_error', "Portly isn't answering right now, so changes can't be saved");
     if (!cancelled(err, options.signal) && !switchingBackend(err)) noteNoAnswer(facts(), err);
     throw new ApiError(0, 'network_error', 'Portly is not reachable');
   }

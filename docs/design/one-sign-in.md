@@ -1,7 +1,8 @@
 # One sign-in, and the same Portly in every browser
 
 Decided by the owner on 2026-12-09 (ROADMAP B.11). Phase 1 (Tailscale sign-in) was built the same
-day and is described in ARCHITECTURE §4.1 and §20; phase 2 is not built, and changes §16 when it is.
+day and is described in ARCHITECTURE §4.1 and §20. Phase 2 is being built in steps: step 1 (shared
+settings) and step 2 (the read-only last view, §16) on 2026-12-10; steps 3 and 4 are not built.
 
 ## The problem
 
@@ -33,7 +34,10 @@ With Portly on one always-on main PC (2026-12-08), settings still drift between 
 2. **The main PC is the only store for a connected or paired browser (phase 2).** Such a page never
    switches to the browser's own dataset. When the main PC is away, it shows the last view it saw
    (the query cache already keeps one), read-only, with "Your main PC isn't answering" and Check
-   again. Of the per-browser settings in problem 2, frosted glass and the weather location become
+   again (built 2026-12-10: after the 45 s grace the page is *away*; reads keep waiting, so the
+   last view stays, and a change fails at once with that message). A server that refuses this
+   browser, speaks another API version or is blocked by the browser still switches it to its own
+   copy, since those need the user to act; step 3 removes that copy for connected browsers. Of the per-browser settings in problem 2, frosted glass and the weather location become
    settings every browser shares, each with an override for one PC (below; built 2026-12-10). The
    other two stay in the browser: Wikipedia suggestions only matter while a page has no Portly to
    ask, which a connected page never is, and a notes draft is a safety copy of unsaved typing that

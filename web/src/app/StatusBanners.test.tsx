@@ -161,6 +161,33 @@ describe('Pages build, server backend (Portly on this PC)', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  it('away: the last view, read-only, with Check again (Checking… while it checks), gone when connected', async () => {
+    pagesServer();
+    status = null;
+    const controller = plugController({ status: 'reconnecting', away: true });
+    renderWithProviders(<StatusBanners onAccountsPage={false} />, { apiMocks: HEALTHY });
+    const banner = screen.getByRole('alert');
+    expect(banner).toHaveTextContent("Portly on this PC isn't answering");
+    expect(banner).toHaveTextContent("You're seeing the last view, read-only");
+    expect(banner).not.toHaveTextContent('copy saved in this browser');
+    await userEvent.setup().click(within(banner).getByRole('button', { name: 'Check again' }));
+    expect(controller.actions.checkNow).toHaveBeenCalledOnce();
+    controller.set({ status: 'checking' });
+    expect(within(screen.getByRole('alert')).getByRole('button', { name: 'Checking…' })).toBeDisabled();
+    controller.set({ status: 'connected', away: false });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('away from Portly on the main PC says so', async () => {
+    setCapabilitiesForTests(capabilitiesFor(true, 'server', true));
+    status = null;
+    plugController({ status: 'reconnecting', away: true, remoteOrigin: 'https://main-pc.example.ts.net' });
+    renderWithProviders(<StatusBanners onAccountsPage={false} />, { apiMocks: HEALTHY });
+    const banner = screen.getByRole('alert');
+    expect(banner).toHaveTextContent("Your main PC isn't answering");
+    expect(banner).toHaveTextContent("changes can't be saved until Portly on your main PC is back");
+  });
+
   it('a switch back to this browser’s copy names the reason and offers Switch now', async () => {
     pagesServer();
     const controller = plugController({ status: 'revoked', paired: false, pendingSwitch: { target: 'browser', reason: 'revoked' } });

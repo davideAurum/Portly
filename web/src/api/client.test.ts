@@ -3,7 +3,7 @@ import { capabilitiesFor, setCapabilitiesForTests } from '../capabilities.ts';
 import { setLoginReloadForTests } from './client.ts';
 import { getClientEvents } from '../diagnostics/clientLog.ts';
 import { qk, ACCOUNT_DEPENDENT_KEYS } from './keys.ts';
-import { ServerModeEndedError } from '../localServer/controller.ts';
+import { ServerAwayError, ServerModeEndedError } from '../localServer/controller.ts';
 import {
   ApiError,
   CLIENT_EVENT_REPEAT_WINDOW_MS,
@@ -89,6 +89,15 @@ describe('api client', () => {
       throw new ServerModeEndedError();
     });
     await expect(apiGet('/api/settings')).rejects.toMatchObject({ status: 0, code: 'network_error' });
+  });
+
+  it('a change while the server is away is a network_error that says why, and records no failure', async () => {
+    const before = getClientEvents().length;
+    stubFetch(async () => {
+      throw new ServerAwayError();
+    });
+    await expect(apiPatch('/api/settings', {})).rejects.toMatchObject({ status: 0, code: 'network_error', message: "Portly isn't answering right now, so changes can't be saved" });
+    expect(getClientEvents().length).toBe(before);
   });
 
   it('propagates aborts unchanged', async () => {

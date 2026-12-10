@@ -164,7 +164,7 @@ The status in the footer says where the page's data comes from:
 | Status | Meaning |
 | --- | --- |
 | **Connected · v…** | The page uses Portly on this PC. |
-| **Reconnecting…** | Portly stopped answering. The page keeps showing the last saved data and keeps trying; after about 45 seconds without an answer it reloads with this browser's copy (*Portly on this PC isn't reachable — using this browser's copy*). |
+| **Reconnecting…** | Portly stopped answering. The page keeps showing the last saved data and keeps trying. After about 45 seconds without an answer a banner says *Portly on this PC isn't answering* (*Your main PC isn't answering* when this browser is connected to another PC): the page stays as it was, read-only, so changes aren't saved until Portly is back. **Check again** looks at once; otherwise the page keeps looking and carries on by itself when Portly answers. It no longer switches to this browser's copy. |
 | **Browser only** | Portly isn't running (or not on the port the site was built for); the panel it opens says *Not detected*. The page uses this browser's copy; in a paired browser it switches by itself once Portly answers (*Connected to Portly on this PC*). An unpaired browser looks again when you come back to the tab, at most every 5 minutes, or at once with **Check again**. |
 | **Not checked** | The site hasn't looked yet (not paired, and the browser hasn't granted the permission). Use **Look for Portly on this PC**. |
 | **Waiting for permission** | The browser's permission prompt is open: answer it. A background tab can't show it — switch to the tab. |

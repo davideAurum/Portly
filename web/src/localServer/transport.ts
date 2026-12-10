@@ -13,11 +13,15 @@
  *   means the server no longer takes this browser. The in-browser pre-import
  *   backups (`/api/backups*`) do not exist on this backend: they answer 404 without a request.
  *
- * `api()` maps a failure to `network_error` like any other; aborts and `ServerModeEndedError` (the
- * page is switching to the browser) are never reported to the controller.
+ * While the server is away (the controller's `away`, past the grace) a change (any method but GET
+ * or HEAD) fails at once with `ServerAwayError`: the page is read-only until it is back. Reads keep
+ * waiting, so the last view stays on screen and refreshes when it returns.
+ *
+ * `api()` maps a failure to `network_error` like any other; aborts, `ServerModeEndedError` (the
+ * page is switching to the browser) and `ServerAwayError` are never reported to the controller.
  */
 import { getCapabilities } from '../capabilities.ts';
-import { ServerModeEndedError, getAppLocalServerController, type HybridController } from './controller.ts';
+import { ServerAwayError, ServerModeEndedError, getAppLocalServerController, type HybridController } from './controller.ts';
 import { deviceHeaders, isPairingRequired, pairedHeaders, requestInitFor, type FetchLike, type LoopbackRequestInit } from './probe.ts';
 
 /** `/api/backups`, `/api/backups/<id>` (with any query): the browser backend's own backups. */
@@ -46,7 +50,8 @@ export function createServerFetch(deps: ServerTransportDeps): (path: string, ini
     if (BACKUPS_PATH.test(path)) return notFound();
     const controller = deps.controller();
     if (controller === null) throw new ServerModeEndedError('Portly on this PC is not set up for this page');
-    await controller.whenServerReady(init.signal);
+    const method = (init.method ?? 'GET').toUpperCase();
+    await controller.whenServerReady(init.signal, { write: method !== 'GET' && method !== 'HEAD' });
     const link = controller.link();
     if (link === null) throw new ServerModeEndedError();
     const { token } = link;
@@ -59,7 +64,7 @@ export function createServerFetch(deps: ServerTransportDeps): (path: string, ini
       res = await deps.fetch(`${link.origin}${path}`, request);
     } catch (err) {
       // Only a failed fetch says something about the server; a cancelled request does not.
-      if (err instanceof TypeError && !(err instanceof ServerModeEndedError) && !isAbortError(err)) controller.reportNetworkFailure();
+      if (err instanceof TypeError && !(err instanceof ServerModeEndedError) && !(err instanceof ServerAwayError) && !isAbortError(err)) controller.reportNetworkFailure();
       throw err;
     }
     controller.reportResponse();

@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { capabilitiesFor, setCapabilitiesForTests } from '../capabilities.ts';
 import { ORIGIN, TOKEN, jsonResponse, pairingRequired } from './__fixtures__/fakes.ts';
-import { ServerModeEndedError, setAppLocalServerController, type HybridController, type ServerLink } from './controller.ts';
+import { ServerAwayError, ServerModeEndedError, setAppLocalServerController, type HybridController, type ServerLink } from './controller.ts';
 import type { FetchLike } from './probe.ts';
 import { createServerFetch, localServerFetch, pagesFetch } from './transport.ts';
 
@@ -26,7 +26,7 @@ function fakeController(overrides: Partial<HybridController> = {}) {
     actions: { checkNow: vi.fn(), lookForServer: vi.fn(), startPairing: vi.fn(), disconnect: vi.fn(async () => {}), switchNow: vi.fn() },
     start: vi.fn(),
     stop: vi.fn(),
-    whenServerReady: vi.fn(async (_signal?: AbortSignal | null) => {}),
+    whenServerReady: vi.fn(async (_signal?: AbortSignal | null, _options?: { write?: boolean }) => {}),
     reportResponse: vi.fn(),
     reportNetworkFailure: vi.fn(),
     reportUnpaired: vi.fn(),
@@ -43,6 +43,23 @@ function transport(controller: HybridController | null, answer: FetchLike = asyn
 }
 
 describe('server transport', () => {
+  it('asks the controller for a read (GET, HEAD) or a write (any other method)', async () => {
+    const controller = fakeController();
+    const { serverFetch } = transport(controller);
+    await serverFetch('/api/settings');
+    await serverFetch('/api/settings', { method: 'head' });
+    await serverFetch('/api/bookmarks', { method: 'DELETE' });
+    expect(vi.mocked(controller.whenServerReady).mock.calls.map((call) => call[1])).toEqual([{ write: false }, { write: false }, { write: true }]);
+  });
+
+  it('a write while the server is away fails at once, sends nothing and reports nothing', async () => {
+    const controller = fakeController({ whenServerReady: vi.fn(async () => Promise.reject(new ServerAwayError())) });
+    const { fetch, serverFetch } = transport(controller);
+    await expect(serverFetch('/api/settings', { method: 'PATCH', body: '{}' })).rejects.toBeInstanceOf(ServerAwayError);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(controller.reportNetworkFailure).not.toHaveBeenCalled();
+  });
+
   it('waits until the server is ready, then sends a paired CORS request to the server on this PC', async () => {
     const controller = fakeController();
     const { fetch, serverFetch } = transport(controller);
@@ -56,7 +73,7 @@ describe('server transport', () => {
       signal: abort.signal,
     });
     expect(res.status).toBe(200);
-    expect(controller.whenServerReady).toHaveBeenCalledWith(abort.signal);
+    expect(controller.whenServerReady).toHaveBeenCalledWith(abort.signal, { write: true });
     const [url, init] = fetch.mock.calls[0]!;
     expect(url).toBe(`${ORIGIN}/api/settings`);
     expect(init).toMatchObject({

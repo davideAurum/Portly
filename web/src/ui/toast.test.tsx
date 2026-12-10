@@ -47,6 +47,17 @@ describe('errorMessage', () => {
     expect(errorMessage(network)).toBe("Portly on this PC isn't reachable. Is it running?");
   });
 
+  it('away: a change fails because the main PC is not answering, and may succeed once it is back', () => {
+    setCapabilitiesForTests(capabilitiesFor(true, 'server'));
+    const fake = fakeLocalServer({ backend: 'server', status: 'reconnecting', away: true, paired: true, permission: 'granted' });
+    setLocalServerController(fake.controller);
+    expect(unreachableCopy()).toMatchObject({ title: "Portly on this PC isn't answering", retry: true });
+    expect(errorMessage(network)).toBe("Portly on this PC isn't answering, so changes can't be saved right now.");
+    fake.set({ remoteOrigin: 'https://main-pc.example.ts.net' });
+    expect(errorMessage(network)).toBe("Your main PC isn't answering, so changes can't be saved right now.");
+    expect(unreachableCopy().hint).toMatch(/read-only/);
+  });
+
   it('a pending switch to Portly on this PC leaves the in-browser wording alone', () => {
     setCapabilitiesForTests(capabilitiesFor(true, 'browser'));
     setLocalServerController(fakeLocalServer({ status: 'connected', paired: true, pendingSwitch: { target: 'server', reason: 'connected' } }).controller);

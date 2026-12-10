@@ -89,6 +89,16 @@ export function unreachableCopy(localServer: LocalServerState = getLocalServerSt
       retry: false,
     };
   }
+  if (caps.remoteServer && localServer.away === true) {
+    // Away (ARCHITECTURE §16): the page shows the last view read-only, and changes fail at once.
+    const title = localServer.remoteOrigin != null ? "Your main PC isn't answering" : "Portly on this PC isn't answering";
+    return {
+      title,
+      hint: "You're seeing the last view, read-only. This page reconnects by itself when it's back.",
+      message: `${title}, so changes can't be saved right now.`,
+      retry: true,
+    };
+  }
   if (caps.remoteServer) {
     return {
       title: "Portly on this PC isn't reachable",
