@@ -11,6 +11,10 @@
  *   `not_configured` without one, 409 `conflict` from this PC's own page); 429 `rate_limited`
  *   while 3 requests wait. A helper app asks for scope `reporter`; a PC sends none and is `full`.
  *   The approval on this PC sees the scope in the `GET /api/devices` list.
+ *   With `PORTLY_REMOTE_LOGIN` set, a request whose `Tailscale-User-Login` header (written by Tailscale
+ *   Serve, which replaces a forged one; B.5) equals that login is approved at once, `approvedVia:
+ *   'tailscale'`, and its first poll connects it. A missing or different header leaves it waiting for
+ *   approval on this PC, as without the setting. The login is never logged or returned.
  * - `GET /api/devices/requests/suggestion` [enrollment] → `DeviceNameSuggestionResponse`: the name
  *   the connect screen fills in, from the last `X-Forwarded-For` entry (the sender's tailnet address as
  *   the proxy itself added it; Tailscale Serve replaces a forged header) through `ctx.peerNames` (lib/peer-names.ts:
@@ -22,8 +26,8 @@
  *   the device's first use, the same device gets a fresh cookie, in case the answer was lost),
  *   `denied` or `expired` (the enrollment cookie cleared); 404 without a cookie or for one this
  *   server does not know.
- * - `GET /api/devices` [paired] → `DevicesResponse` (the remote origin, the connected devices with
- *   `current` for the caller's own, the requests waiting).
+ * - `GET /api/devices` [paired] → `DevicesResponse` (the remote origin, whether Tailscale sign-in
+ *   is on, the connected devices with `current` for the caller's own, the requests waiting).
  * - `POST /api/devices/requests/:id/approve` [same-pc] → `{approved: true}` (the trust starts on
  *   this PC; 404 unless pending and unexpired). The device is made when the other PC polls.
  * - `POST /api/devices/requests/:id/deny` [same-pc] → 204 (404 unless pending).
@@ -86,6 +90,17 @@ export function forwardedFor(c: Context<AppEnv>): string | null {
   return last === '' ? null : last;
 }
 
+/**
+ * True when Tailscale Serve named the configured login (`PORTLY_REMOTE_LOGIN`) as the sender. Read
+ * only on the remote port (the route requires `remoteClient`; the main port refuses every
+ * `Tailscale-User-*` header). A header sent twice arrives joined with a comma and never matches.
+ */
+export function isOwnersTailscaleLogin(c: Context<AppEnv>, login: string | null): boolean {
+  if (login === null) return false;
+  const sent = c.req.header('tailscale-user-login')?.trim().toLowerCase() ?? '';
+  return sent !== '' && sent === login;
+}
+
 /** Seconds the other PC should wait before asking again while too many requests wait. */
 const RETRY_AFTER_SECONDS = 60;
 
@@ -100,6 +115,7 @@ export function register(app: Hono<AppEnv>, ctx: AppContext): void {
     label: record.label,
     browser: record.browser,
     scope: record.scope,
+    approvedVia: record.approvedVia,
     createdAt: msToIsoStrict(record.createdAt),
     lastUsedAt: msToIso(record.lastUsedAt),
     current: record.id === currentId,
@@ -161,6 +177,9 @@ export function register(app: Hono<AppEnv>, ctx: AppContext): void {
       throw HttpError.of('rate_limited', 'Too many devices are waiting for approval; approve or deny them on the main PC first');
     }
     log.info('device request created', { deviceRequestId: created.record.id, scope });
+    if (isOwnersTailscaleLogin(c, config.remoteLogin) && devices.approve(created.record.id, 'tailscale') !== null) {
+      log.info('device request approved', { deviceRequestId: created.record.id, by: 'tailscale' });
+    }
     const body: DeviceRequestCreateResponse = {
       id: created.record.id,
       code: created.record.code,
@@ -209,6 +228,7 @@ export function register(app: Hono<AppEnv>, ctx: AppContext): void {
   app.get('/api/devices', paired(), (c) => {
     const body: DevicesResponse = {
       remoteOrigin: config.remoteOrigin,
+      tailscaleSignIn: config.remoteLogin !== null,
       devices: devices.list().map((d) => summary(d, c.get('deviceId'))),
       requests: devices.listRequests().map(requestSummary),
     };
@@ -219,7 +239,7 @@ export function register(app: Hono<AppEnv>, ctx: AppContext): void {
     const id = c.req.param('id');
     const request = devices.approve(id);
     if (request === null) throw new HttpError(404, 'not_found', 'No request waiting with that id');
-    log.info('device request approved', { deviceRequestId: request.id });
+    log.info('device request approved', { deviceRequestId: request.id, by: 'main-pc' });
     const body: DeviceApproveResponse = { approved: true };
     return c.json(body);
   });

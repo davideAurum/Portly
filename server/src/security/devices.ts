@@ -19,6 +19,8 @@
  * - A device has a scope, chosen by the request it came from: `full`, or `reporter` for a helper app
  *   that may only report what is playing (lib/routes.ts decides what each may call). A value this
  *   code does not know reads as `reporter`, the narrowest.
+ * - A request and its device record how they were approved: `main-pc` (Approve on the main PC) or
+ *   `tailscale` (approved by itself when Tailscale Serve named the owner's login, `PORTLY_REMOTE_LOGIN`).
  * - `touch(id)` records use at most once per {@link TOUCH_INTERVAL_MS} and says whether it did
  *   (the gate renews the cookie then). Every write and listing first expires the devices idle for
  *   longer than {@link DEVICE_IDLE_TTL_MS} (so the list and the device cap never count them) and
@@ -36,6 +38,7 @@ import {
   DeviceSecretSchema,
   MAX_DEVICES,
   MAX_PENDING_DEVICE_REQUESTS,
+  type DeviceApproval,
   type DeviceScope,
 } from '@portly/shared';
 import { asNullableString, asNumber, asString } from '../db/helpers.ts';
@@ -61,6 +64,7 @@ export interface DeviceRecord {
   label: string;
   browser: string;
   scope: DeviceScope;
+  approvedVia: DeviceApproval;
   /** Epoch ms. */
   createdAt: number;
   /** Epoch ms of the last recorded use (see {@link TOUCH_INTERVAL_MS}), or null. */
@@ -79,6 +83,7 @@ export interface DeviceRequestRecord {
   label: string;
   browser: string;
   scope: DeviceScope;
+  approvedVia: DeviceApproval;
   createdAt: number;
   expiresAt: number;
   status: DeviceRequestState;
@@ -103,8 +108,8 @@ export interface DeviceStore {
   isExpired(request: DeviceRequestRecord): boolean;
   /** Requests still waiting for approval, oldest first. */
   listRequests(): DeviceRequestRecord[];
-  /** Approves a pending, unexpired request; null when there is none with that id in that state. */
-  approve(id: string): DeviceRequestRecord | null;
+  /** Approves a pending, unexpired request (`via` default `main-pc`); null when there is none with that id in that state. */
+  approve(id: string, via?: DeviceApproval): DeviceRequestRecord | null;
   /** Denies a pending request; false when there is none with that id in that state. */
   deny(id: string): boolean;
   /**
@@ -175,11 +180,17 @@ function toDevice(row: Record<string, unknown>): DeviceRecord {
     label: asString(row.label),
     browser: asString(row.browser),
     scope: toScope(row.scope),
+    approvedVia: toApproval(row.approved_via),
     createdAt: asNumber(row.created_at),
     lastUsedAt: lastUsed === null || lastUsed === undefined ? null : asNumber(lastUsed),
     revokedAt: revokedAt === null || revokedAt === undefined ? null : asNumber(revokedAt),
     revokedBy: revokedBy !== null && REMOVALS.has(revokedBy) ? (revokedBy as DeviceRemoval) : null,
   };
+}
+
+/** The stored approval; a value this code does not know reads as `main-pc`, which claims nothing extra. */
+function toApproval(value: unknown): DeviceApproval {
+  return value === 'tailscale' ? 'tailscale' : 'main-pc';
 }
 
 function toRequest(row: Record<string, unknown>): DeviceRequestRecord {
@@ -190,14 +201,15 @@ function toRequest(row: Record<string, unknown>): DeviceRequestRecord {
     label: asString(row.label),
     browser: asString(row.browser),
     scope: toScope(row.scope),
+    approvedVia: toApproval(row.approved_via),
     createdAt: asNumber(row.created_at),
     expiresAt: asNumber(row.expires_at),
     status: status === 'approved' || status === 'denied' || status === 'claimed' ? status : 'pending',
   };
 }
 
-const DEVICE_COLUMNS = 'id, label, secret_hash, browser, scope, created_at, last_used_at, revoked_at, revoked_by';
-const REQUEST_COLUMNS = 'id, code, label, browser, scope, created_at, expires_at, status';
+const DEVICE_COLUMNS = 'id, label, secret_hash, browser, scope, approved_via, created_at, last_used_at, revoked_at, revoked_by';
+const REQUEST_COLUMNS = 'id, code, label, browser, scope, approved_via, created_at, expires_at, status';
 
 export function createDeviceStore(options: DeviceStoreOptions): DeviceStore {
   const { db, log } = options;
@@ -289,6 +301,7 @@ export function createDeviceStore(options: DeviceStoreOptions): DeviceStore {
         label: input.label.slice(0, DEVICE_LABEL_MAX),
         browser: input.browser.slice(0, MAX_BROWSER_SUMMARY),
         scope: input.scope ?? 'full',
+        approvedVia: 'main-pc',
         createdAt: at,
         expiresAt: at + DEVICE_REQUEST_TTL_MS,
         status: 'pending',
@@ -316,8 +329,11 @@ export function createDeviceStore(options: DeviceStoreOptions): DeviceStore {
       return pendingRequests();
     },
 
-    approve(id) {
-      const changed = db.run(`UPDATE device_requests SET status = 'approved' WHERE id = ? AND status = 'pending' AND expires_at >= ?`, [id, now()]).changes;
+    approve(id, via = 'main-pc') {
+      const changed = db.run(
+        `UPDATE device_requests SET status = 'approved', approved_via = ? WHERE id = ? AND status = 'pending' AND expires_at >= ?`,
+        [via, id, now()],
+      ).changes;
       if (changed === 0) return null;
       const row = db.get(`SELECT ${REQUEST_COLUMNS} FROM device_requests WHERE id = ?`, [id]);
       return row ? toRequest(row) : null;
@@ -359,6 +375,7 @@ export function createDeviceStore(options: DeviceStoreOptions): DeviceStore {
         label: request.label,
         browser: request.browser,
         scope: request.scope,
+        approvedVia: request.approvedVia,
         createdAt: at,
         lastUsedAt: null,
         revokedAt: null,
@@ -380,9 +397,9 @@ export function createDeviceStore(options: DeviceStoreOptions): DeviceStore {
           log?.info('least recently used devices removed to make room', { count: evicted.length, deviceIds: evicted });
         }
         db.run(
-          `INSERT INTO devices (id, label, secret_hash, browser, scope, created_at, last_used_at, revoked_at, revoked_by)
-           VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL)`,
-          [record.id, record.label, hashSecret(deviceSecret), record.browser, record.scope, record.createdAt],
+          `INSERT INTO devices (id, label, secret_hash, browser, scope, approved_via, created_at, last_used_at, revoked_at, revoked_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)`,
+          [record.id, record.label, hashSecret(deviceSecret), record.browser, record.scope, record.approvedVia, record.createdAt],
         );
         db.run(`UPDATE device_requests SET status = 'claimed', device_id = ? WHERE id = ?`, [record.id, request.id]);
       });

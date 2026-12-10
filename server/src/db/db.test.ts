@@ -350,8 +350,8 @@ describe('migrations', () => {
     it('keeps every existing device and request full, and changes nothing else about them', () => {
       populatedAt007(db);
       const before = db.get('SELECT * FROM devices');
-      expect(migrate(db)).toEqual(['008_device_scope.sql']);
-      expect(db.get('SELECT * FROM devices')).toEqual({ ...before, scope: 'full' });
+      expect(migrate(db)).toEqual(['008_device_scope.sql', '009_device_approved_via.sql']);
+      expect(db.get('SELECT * FROM devices')).toEqual({ ...before, scope: 'full', approved_via: 'main-pc' });
       expect(db.get<{ scope: string }>('SELECT scope FROM device_requests')?.scope).toBe('full');
     });
 
@@ -364,6 +364,16 @@ describe('migrations', () => {
       expect(() => db.run("INSERT INTO devices (id, label, secret_hash, browser, created_at, scope) VALUES ('d4', 'x', 'hash-5', 'x', 1, 'admin')")).toThrow();
       expect(() => db.run("UPDATE device_requests SET scope = 'admin'")).toThrow();
       expect(() => db.run("UPDATE devices SET scope = NULL WHERE id = 'd1'")).toThrow();
+    });
+
+    it('009 marks every existing device and request as approved on the main PC, and holds only the known ways', () => {
+      populatedAt007(db);
+      migrate(db);
+      expect(db.get<{ approved_via: string }>('SELECT approved_via FROM devices')?.approved_via).toBe('main-pc');
+      expect(db.get<{ approved_via: string }>('SELECT approved_via FROM device_requests')?.approved_via).toBe('main-pc');
+      db.run("UPDATE devices SET approved_via = 'tailscale' WHERE id = 'd1'");
+      expect(() => db.run("UPDATE devices SET approved_via = 'anyone' WHERE id = 'd1'")).toThrow();
+      expect(() => db.run("UPDATE device_requests SET approved_via = NULL")).toThrow();
     });
   });
 

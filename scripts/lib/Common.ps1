@@ -54,7 +54,7 @@ $PortlySupervisorProgram = 'portly-supervisor.exe'
 $PortlyServerProgram = 'portly-server.exe'
 $PortlyRuntimeRecord = 'runtime.json'
 # Every environment variable server/src/config.ts reads.
-$PortlyEnvNames = @('PORTLY_PORT', 'PORTLY_BIND', 'PORTLY_ORIGIN', 'PORTLY_DATA_DIR', 'PORTLY_DEV', 'PORTLY_VITE_PORT', 'PORTLY_PAGES_URL', 'PORTLY_LOG_LEVEL', 'PORTLY_REMOTE_ORIGIN', 'PORTLY_REMOTE_PORT')
+$PortlyEnvNames = @('PORTLY_PORT', 'PORTLY_BIND', 'PORTLY_ORIGIN', 'PORTLY_DATA_DIR', 'PORTLY_DEV', 'PORTLY_VITE_PORT', 'PORTLY_PAGES_URL', 'PORTLY_LOG_LEVEL', 'PORTLY_REMOTE_ORIGIN', 'PORTLY_REMOTE_PORT', 'PORTLY_REMOTE_LOGIN')
 
 # --------------------------------------------------------------------------------------------
 # Output
@@ -157,12 +157,25 @@ function Format-PtElapsed {
     return ('{0}s' -f [int][Math]::Floor($Span.TotalSeconds))
 }
 
-# The first line of a command's output: the anchor, "Portly", the version and a subtitle.
+# The first line of a command's output: the anchor, "Portly", the version and a subtitle, then
+# either a status light with its word (-State Ok, Warn or Bad and -StateText, then -Detail) or a
+# line on what the command does (-Detail alone).
 function Write-PtBanner {
-    param([Parameter(Mandatory)][string]$Version, [string]$Subtitle = '')
+    param(
+        [Parameter(Mandatory)][string]$Version,
+        [string]$Subtitle = '',
+        [ValidateSet('', 'Ok', 'Warn', 'Bad')][string]$State = '',
+        [string]$StateText = '',
+        [string]$Detail = ''
+    )
     if (-not (Test-PtFancyOutput)) { return }
     $line = (Format-PtStyle Coral $PtIcons.Anchor) + ' ' + (Format-PtStyle Foam 'Portly' -Bold) + ' ' + (Format-PtStyle Teal $Version)
     if ($Subtitle) { $line += '  ' + (Format-PtStyle Mist "$($PtIcons.Middot) $Subtitle") }
+    if ($State) {
+        $color = (@{ Ok = 'Mint'; Warn = 'Amber'; Bad = 'Coral' })[$State]
+        $line += '  ' + (Format-PtStyle $color "$($PtIcons.Dot) $StateText" -Bold)
+    }
+    if ($Detail) { $line += '  ' + (Format-PtStyle Mist "$($PtIcons.Middot) $Detail") }
     Write-Host ''
     Write-Host $line
     Write-Host (Format-PtStyle Deep ($PtIcons.Rule * 60) -Dim)
@@ -1528,6 +1541,174 @@ function Select-PtStaleServers {
         $result.Add($process)
     }
     return $result.ToArray()
+}
+
+# Pure selection like Select-PtStaleServers: the listening processes that are Vite run from a
+# Portly checkout's node_modules (the stand-in Pages site of `portly dev`, `npm run dev`,
+# `npm run preview:static`), such as one left over from an earlier run. Any other program, Vite
+# from another project included, is never selected.
+function Select-PtStaleViteServers {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Processes,
+        [AllowNull()][AllowEmptyCollection()][object[]]$Listeners
+    )
+    $result = New-Object System.Collections.Generic.List[object]
+    if ($null -eq $Listeners) { return $result.ToArray() }
+    foreach ($id in @($Listeners | ForEach-Object { [int]$_.ProcessId } | Sort-Object -Unique)) {
+        $process = $Processes | Where-Object { [int](Get-PtProperty $_ 'ProcessId') -eq $id } | Select-Object -First 1
+        if ($null -eq $process) { continue }
+        $commandLine = "$(Get-PtProperty $process 'CommandLine')".Replace('/', '\').ToLowerInvariant()
+        $at = $commandLine.IndexOf('node_modules\vite\bin\vite.js')
+        if ($at -gt 0 -and $commandLine.Substring(0, $at).Contains('portly')) { $result.Add($process) }
+    }
+    return $result.ToArray()
+}
+
+# Pure selection over Win32_Process-like objects and listeners (ProcessId, optional Port): every
+# listening Portly process. Kind 'task' is the task's server (its parent runs supervisor.ts;
+# SupervisorId names it), 'server' a Portly server with no supervisor (Select-PtStaleServers),
+# 'vite' Vite run from a Portly checkout (Select-PtStaleViteServers). Any other program is never
+# selected. Each item: ProcessId, Name, Kind, SupervisorId, Ports (sorted; empty without Port).
+function Select-PtPortlyListeners {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Processes,
+        [AllowNull()][AllowEmptyCollection()][object[]]$Listeners
+    )
+    $result = New-Object System.Collections.Generic.List[object]
+    if ($null -eq $Listeners) { return , $result.ToArray() }
+    $stale = @(@(Select-PtStaleServers -Processes $Processes -Listeners $Listeners) | ForEach-Object { [int](Get-PtProperty $_ 'ProcessId') })
+    $vite = @(@(Select-PtStaleViteServers -Processes $Processes -Listeners $Listeners) | ForEach-Object { [int](Get-PtProperty $_ 'ProcessId') })
+    foreach ($id in @($Listeners | ForEach-Object { [int]$_.ProcessId } | Sort-Object -Unique)) {
+        $process = $Processes | Where-Object { [int](Get-PtProperty $_ 'ProcessId') -eq $id } | Select-Object -First 1
+        if ($null -eq $process) { continue }
+        $kind = $null
+        $supervisorId = $null
+        if ($vite -contains $id) { $kind = 'vite' }
+        elseif ($stale -contains $id) { $kind = 'server' }
+        elseif ("$(Get-PtProperty $process 'CommandLine')".Replace('/', '\').ToLowerInvariant().Contains('server\src\index.ts')) {
+            $kind = 'task'
+            $supervisorId = [int](Get-PtProperty $process 'ParentProcessId')
+        }
+        if ($null -eq $kind) { continue }
+        $ports = @($Listeners | Where-Object { [int]$_.ProcessId -eq $id -and $null -ne (Get-PtProperty $_ 'Port') } |
+                ForEach-Object { [int](Get-PtProperty $_ 'Port') } | Sort-Object -Unique)
+        $result.Add([pscustomobject]@{ ProcessId = $id; Name = "$(Get-PtProperty $process 'Name')"; Kind = $kind; SupervisorId = $supervisorId; Ports = $ports })
+    }
+    return , $result.ToArray()
+}
+
+# The listening Portly processes (Select-PtPortlyListeners) on $Port, or on every port without it.
+# $null when this cannot be determined (no NetTCPIP module).
+function Get-PtPortlyListeners {
+    param([ValidateRange(0, 65535)][int]$Port = 0)
+    if ($null -eq (Get-Command -Name 'Get-NetTCPConnection' -ErrorAction SilentlyContinue)) { return $null }
+    $rows = if ($Port -gt 0) { @(Get-NetTCPConnection -LocalPort $Port -ErrorAction SilentlyContinue) } else { @(Get-NetTCPConnection -ErrorAction SilentlyContinue) }
+    $listeners = @($rows | Where-Object { $_.RemoteAddress -eq '0.0.0.0' -or $_.RemoteAddress -eq '::' } |
+            ForEach-Object { [pscustomobject]@{ Address = "$($_.LocalAddress)"; ProcessId = [int]$_.OwningProcess; Port = [int]$_.LocalPort } })
+    if ($listeners.Count -eq 0) { return , @() }
+    $all = @(Get-CimInstance -ClassName Win32_Process -ErrorAction SilentlyContinue |
+            Select-Object ProcessId, ParentProcessId, Name, CommandLine)
+    return , (Select-PtPortlyListeners -Processes $all -Listeners $listeners)
+}
+
+# Every listening Portly process the task did not start, on any port (kinds 'server' and 'vite').
+function Get-PtStrayServers {
+    $found = Get-PtPortlyListeners
+    if ($null -eq $found) { return $null }
+    return , @($found | Where-Object { $_.Kind -ne 'task' })
+}
+
+# "Portly server node.exe PID 50 on port 5790; Vite node.exe PID 60 on ports 5175, 5176"
+function Format-PtStrayServers {
+    param([AllowNull()][AllowEmptyCollection()][object[]]$Strays)
+    if ($null -eq $Strays) { return 'unknown' }
+    if ($Strays.Count -eq 0) { return 'none' }
+    $parts = foreach ($stray in $Strays) {
+        $kind = switch ($stray.Kind) { 'vite' { 'Vite' } 'task' { 'Portly (task)' } default { 'Portly server' } }
+        $ports = @($stray.Ports)
+        $portText = if ($ports.Count -eq 1) { "port $($ports[0])" } else { "ports $($ports -join ', ')" }
+        "$kind $($stray.Name) PID $($stray.ProcessId) on $portText"
+    }
+    return ($parts -join '; ')
+}
+
+# Pure: the overall state for the status banner from a Test-PtHealth result and the stray servers.
+# Healthy (answers, vault ready, nothing stray), Warnings (answers, but the vault is not ready or
+# other Portly servers run), Not running (nothing listens), Errors (something listens but Portly
+# does not answer).
+function Get-PtOverallStatus {
+    param([Parameter(Mandatory)]$Health, [AllowNull()][AllowEmptyCollection()][object[]]$Strays, [bool]$HostProblem = $false)
+    $strayCount = if ($null -eq $Strays) { 0 } else { @($Strays).Count }
+    $notes = @()
+    if (-not $Health.Ok) {
+        if ($null -ne $Health.Listeners -and @($Health.Listeners).Count -gt 0) {
+            return [pscustomobject]@{ State = 'Bad'; Text = 'Errors'; Detail = 'the port is taken but Portly does not answer' }
+        }
+        return [pscustomobject]@{ State = 'Bad'; Text = 'Not running'; Detail = 'portly start starts it' }
+    }
+    if ($Health.Vault -and $Health.Vault -ne 'ready') { $notes += "vault $($Health.Vault)" }
+    if ($strayCount -gt 0) { $notes += $(if ($strayCount -eq 1) { '1 other server' } else { "$strayCount other servers" }) }
+    if ($HostProblem) { $notes += 'native host problem' }
+    if ($notes.Count -gt 0) { return [pscustomobject]@{ State = 'Warn'; Text = 'Warnings'; Detail = ($notes -join ', ') } }
+    return [pscustomobject]@{ State = 'Ok'; Text = 'Healthy'; Detail = '' }
+}
+
+# What `portly status` reports at the top, shared by its banner and its Health line: the health
+# check on $Port, the stray Portly servers, the native host for Chrome and Edge (Windows only;
+# HostProblem when either is missing or broken) and the overall state (Get-PtOverallStatus).
+function Get-PtStatusSnapshot {
+    param([Parameter(Mandatory)][string]$RepoRoot, [Parameter(Mandatory)][ValidateRange(1, 65535)][int]$Port)
+    $health = Test-PtHealth -Port $Port -TimeoutSeconds 2
+    $strays = Get-PtStrayServers
+    $hostStatus = @()
+    if (Test-PtWindows) {
+        $expectedId = $null
+        try { $expectedId = Get-PtExtensionIdFromManifest -ManifestPath (Join-Path $RepoRoot 'extension\manifest.json') } catch { }
+        try { $hostStatus = Get-PtNativeHostStatus -ExpectedId $expectedId } catch { }
+    }
+    $hostProblem = @($hostStatus | Where-Object { -not ($_.Registered -and @($_.Problems).Count -eq 0) }).Count -gt 0
+    return [pscustomobject]@{
+        Health      = $health
+        Strays      = $strays
+        HostStatus  = $hostStatus
+        HostProblem = $hostProblem
+        Overall     = Get-PtOverallStatus -Health $health -Strays $strays -HostProblem $hostProblem
+    }
+}
+
+# "portly-supervisor.exe (PID 41), portly-server.exe (PID 42)": each supervisor, then its
+# servers; 'supervisor' and 'server' stand in for a name that is not known. 'none' for none.
+function Format-PtProcessNames {
+    param([AllowEmptyCollection()][object[]]$Trees)
+    if ($null -eq $Trees -or $Trees.Count -eq 0) { return 'none' }
+    $parts = foreach ($tree in $Trees) {
+        $supervisorName = "$(Get-PtProperty $tree 'SupervisorName')"
+        if (-not $supervisorName) { $supervisorName = 'supervisor' }
+        "$supervisorName (PID $($tree.SupervisorId))"
+        $children = @($tree.ChildIds)
+        $names = Get-PtProperty $tree 'ChildNames'
+        if ($null -eq $names) { $names = @() }
+        $names = @($names)
+        for ($i = 0; $i -lt $children.Count; $i++) {
+            $name = if ($i -lt $names.Count -and $names[$i]) { "$($names[$i])" } else { 'server' }
+            "$name (PID $($children[$i]))"
+        }
+    }
+    return (@($parts) -join ', ')
+}
+
+# A detail line under a field: "- <Text>", lined up with the field values; Warn and Bad in color.
+function Write-PtFieldNote {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text, [ValidateSet('', 'Ok', 'Warn', 'Bad')][string]$State = '')
+    $pad = ' ' * 18
+    if (Test-PtFancyOutput) {
+        $color = if ($State -eq 'Warn') { 'Amber' } elseif ($State -eq 'Bad') { 'Coral' } else { 'Sand' }
+        Write-Host ($pad + (Format-PtStyle Mist '- ') + (Format-PtStyle $color $Text))
+        return
+    }
+    if ($State -eq 'Warn') { Write-Host "$pad- $Text" -ForegroundColor Yellow }
+    elseif ($State -eq 'Bad') { Write-Host "$pad- $Text" -ForegroundColor Red }
+    else { Write-Host "$pad- $Text" }
 }
 
 # Stops stale Portly servers holding $Port (see Select-PtStaleServers) so the task can start.

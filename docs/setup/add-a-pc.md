@@ -2,7 +2,8 @@
 
 A checklist for putting Portly on another of your Windows PCs. Each PC gets its own Portly: its
 own server, data and vault. To use one Portly from several PCs instead, see
-[Using Portly from your other PCs](other-pcs.md).
+[Using Portly from your other PCs](other-pcs.md); to move the main PC's Portly to a new PC, see
+[Moving the main PC](move-main-pc.md).
 
 Work down the list in order and tick each step; a step that doesn't go as described is worth a
 note, so this page can be corrected.

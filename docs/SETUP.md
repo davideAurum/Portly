@@ -60,7 +60,10 @@ After the extension is loaded:
   button) to rearrange it, and open **Settings** to set your name, theme, search engines,
   weather location and so on.
 - **The `portly` command** works in terminals opened after the install (`portly status`
-  checks everything).
+  checks everything, including Portly servers the task did not start, such as a leftover
+  development server). `portly stop` stops the Portly processes on Portly's port,
+  `portly stop <port>` those on another port and `portly stop --all` every one; other programs
+  are never touched.
 
 **Updating:** **Update** in Settings → About, or `portly update`, installs the newest release: it copies your database to
 `backups\` first, keeps the previous version in `app.previous`, and puts both back if the new one
@@ -119,11 +122,14 @@ first run `tailscale serve --bg 5758` on this PC (it prints the address, like
 `https://<pc>.<tailnet>.ts.net`), then add `-RemoteOrigin <that address>`: setup saves it as
 `PORTLY_REMOTE_ORIGIN` before it starts Portly, which then also listens for the proxy on the port
 after its own (`5758`). Approve each PC once in **Settings → Devices**. `-RemoteOrigin off` turns
-it off again (and removes `PORTLY_REMOTE_PORT`). With a Pages site set too (`-PagesUrl`), the
+it off again (and removes `PORTLY_REMOTE_PORT`). Add `-RemoteLogin <your Tailscale login>` to let
+your own Tailscale devices in without approving them ([Signing in with
+Tailscale](setup/other-pcs.md#signing-in-with-tailscale-no-approving)). With a Pages site set too (`-PagesUrl`), the
 other PCs can open that same site and connect it to this Portly (**Use Portly on another PC**).
 
 For another of your PCs, [Adding a PC](setup/add-a-pc.md) is the whole checklist, from the
-install to green Diagnostics.
+install to green Diagnostics. To move Portly's server to a different PC, see
+[Moving the main PC](setup/move-main-pc.md).
 
 Accounts are not copied: the vault is encrypted for this PC's Windows user, so connect them again;
 move layout and settings with **Settings → Import & export** (what it carries:
@@ -190,7 +196,7 @@ The page has two parts:
   color and switches services on or off; **Reconnect** signs in again (Google, Outlook.com, Spotify),
   **Test** checks it, **Remove** disconnects it.
 - **Add a connection** has a tile per provider: **Google**, **Microsoft** (Outlook.com),
-  **Yahoo**, **Todoist**, **Spotify**, **GitHub repositories** and **Other** (a CalDAV calendar or an
+  **Yahoo**, **Todoist**, **Spotify**, **GitHub repositories**, **FlightAware** and **Other** (a CalDAV calendar or an
   IMAP mailbox). A tile walks you through connecting: the one-time app registration (Google,
   Microsoft and Spotify, only the first time),
   then ticking what Portly should use the account for, then signing in (or entering the app
@@ -211,6 +217,7 @@ The page has two parts:
 | Todoist | — | — | [todoist.md](setup/todoist.md) — personal API token |
 | Spotify (the Music widget; needs Premium) | — | — | [spotify.md](setup/spotify.md) — your own Spotify app, ~5 min |
 | GitHub repositories | — | — | [github.md](setup/github.md) — read-only fine-grained token |
+| FlightAware (the Flights widget) | — | — | [flightaware.md](setup/flightaware.md) — your own AeroAPI key; about $0.40 a flight, $5 free a month |
 | Weather | — | — | nothing to set up (Open-Meteo, no key); pick a location in the widget |
 
 Google, Microsoft and Spotify require a one-time registration in their developer consoles because Portly
@@ -230,6 +237,7 @@ environment variables so autostart sees them too):
 | `PORTLY_PAGES_URL` | *(unset: off)* | Your Portly Pages site's address, e.g. `https://<user>.github.io/`. Browsers paired with Portly may then use it from that site ([Pages site with Portly on this PC](setup/pages-local-server.md)). |
 | `PORTLY_REMOTE_ORIGIN` | *(unset: off)* | The HTTPS address your other PCs use, given by a reverse proxy on this PC such as Tailscale Serve, e.g. `https://<pc>.<tailnet>.ts.net`. Each PC is approved once in **Settings → Devices** ([Using Portly from your other PCs](setup/other-pcs.md)). Portly still listens only on this PC. |
 | `PORTLY_REMOTE_PORT` | `<port> + 1` | The loopback port that proxy forwards to (only with `PORTLY_REMOTE_ORIGIN`). |
+| `PORTLY_REMOTE_LOGIN` | *(unset: off)* | Your Tailscale login, e.g. `you@example.com` (only with `PORTLY_REMOTE_ORIGIN`, and only behind Tailscale Serve). A device signed in to Tailscale as you connects without approval ([Signing in with Tailscale](setup/other-pcs.md#signing-in-with-tailscale-no-approving)). |
 | `PORTLY_LOG_LEVEL` | `info` | How much the log keeps normally: `debug`, `info` or `warn`. For a while, **Settings → Diagnostics** can switch to Verbose instead ([Diagnostics page and logs](setup/troubleshooting.md#diagnostics-page-and-logs)). |
 | `PORTLY_PAGES_REPO` | *(unset)* | Your local clone of the public Pages repository. In a checkout, `portly update` publishes the Pages site there. `install-cli.ps1 -PublicRepoPath` sets it. |
 
@@ -277,9 +285,10 @@ commit; `--allow-dirty` builds and publishes them as they are, and `--dry-run` s
 
 To see a change before you commit or merge it, run `portly dev` in the checkout (a worktree
 works too), or `portly dev <folder>` from anywhere. It builds that checkout and runs it on a
-copy of your data, with your normal Portly paused until you press Enter (it is
-`scripts\try-branch.ps1`; `--pages-port`, `--keep-data`, `--skip-build` and `--dry-run` are
-passed on). Nothing is published and your real data is only read.
+copy of your data, with your normal Portly paused until you press Enter. Any other Portly
+server on the port (a leftover `npm run dev`, say) and a leftover Portly Vite server are
+stopped first. It is `scripts\try-branch.ps1`; `--pages-port`, `--keep-data`, `--skip-build`
+and `--dry-run` are passed on. Nothing is published and your real data is only read.
 
 Or by hand:
 
@@ -332,4 +341,5 @@ for up to 10 minutes after a publish, so hard-refresh (Ctrl+F5) before judging i
 - [Browser-only build](setup/static-build.md) and [Pages site with Portly on this
   PC](setup/pages-local-server.md) — the GitHub Pages site and pairing it with Portly.
 - [Adding a PC](setup/add-a-pc.md) — the checklist for putting Portly on another of your PCs.
+- [Moving the main PC](setup/move-main-pc.md) — moving Portly's server to another PC, such as one that stays on.
 - [Architecture](ARCHITECTURE.md) — how Portly is built and why.

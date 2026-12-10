@@ -25,6 +25,8 @@ place name of your location), as the [privacy policy](site/privacy.html) lists.
 - **RSS feeds** — the latest headlines from RSS and Atom feeds, merged newest first.
 - **Sports scores** — live scores, recent results and upcoming games for your teams, with box scores
   and where to watch.
+- **Flights** — track your flights by number, typed in or found in your calendar: times, delays,
+  gates and progress in the air, from FlightAware with your own AeroAPI key.
 - **Music** — a remote control for Spotify: what is playing, play, pause, skip, seek, volume and which
   device it plays on. Needs Spotify Premium.
 - **Weather** (Open-Meteo, no key) and a **clock** with greeting and extra time zones.
@@ -165,7 +167,8 @@ every PC; what needs the main PC itself stays there: signing in to Google or Mic
 importing browser bookmarks, approving PCs and paired browsers, the OAuth client settings and the diagnostics report.
 With a Pages site, every PC opens the same address: on another PC the site connects to the main PC's Portly once
 (**Use Portly on another PC**, with the Tailscale address typed once per browser). Set-up:
-[docs/setup/other-pcs.md](docs/setup/other-pcs.md) (`setup.ps1 -RemoteOrigin`, or `PORTLY_REMOTE_ORIGIN` by hand).
+[docs/setup/other-pcs.md](docs/setup/other-pcs.md) (`setup.ps1 -RemoteOrigin`, or `PORTLY_REMOTE_ORIGIN` by hand). With `-RemoteLogin` (`PORTLY_REMOTE_LOGIN`),
+your own Tailscale devices connect without being approved one by one.
 
 ## Repository layout
 
@@ -208,7 +211,7 @@ The ones you need most:
 | `scripts\start.ps1` | Runs Portly in the foreground with checks: Node version, builds `web\dist` if missing, refuses to start twice. |
 | `scripts\install-autostart.ps1` | Registers the **Portly Server** scheduled task and the launcher the extension uses to start Portly ([Autostart](docs/setup/autostart.md)). `-DryRun` shows everything and changes nothing. |
 | `scripts\uninstall-autostart.ps1` | Removes autostart and the launcher; leaves your data alone. |
-| `scripts\status.ps1` | Health, processes, task, launcher, settings and log tails (also `portly status` and `portly status --full`). |
+| `scripts\status.ps1` | Health, processes, other Portly servers on any port, task, launcher, settings and log tails (also `portly status` and `portly status --full`). |
 | `scripts\get-extension.ps1` | Downloads just the new-tab extension from the Pages site, for a PC without Portly (`irm https://davideaurum.github.io/portly/get-extension.ps1 \| iex`; [how](docs/setup/extension.md#get-the-extension-on-a-pc-without-the-code)). |
 | `scripts\publish-static.ps1` | Builds the browser-only app and publishes it to your public Pages repository ([how](docs/setup/static-build.md#publish-to-github-pages)). |
 | `scripts\check-scripts.ps1` | Self-checks for the PowerShell scripts and the native host (dry runs only). |
@@ -232,7 +235,8 @@ is listed in [SETUP: Configuration](docs/SETUP.md#configuration).
   [Yahoo](docs/setup/yahoo.md) · [CalDAV, IMAP & ICS](docs/setup/caldav-imap.md) ·
   [Todoist](docs/setup/todoist.md) · [Spotify](docs/setup/spotify.md)
 - [New-tab extension](docs/setup/extension.md) · [Autostart](docs/setup/autostart.md) ·
-  [Adding a PC](docs/setup/add-a-pc.md) · [Troubleshooting](docs/setup/troubleshooting.md)
+  [Adding a PC](docs/setup/add-a-pc.md) · [Moving the main PC](docs/setup/move-main-pc.md) ·
+  [Troubleshooting](docs/setup/troubleshooting.md)
 - [Browser-only build on GitHub Pages](docs/setup/static-build.md) ·
   [Pages site with Portly on this PC](docs/setup/pages-local-server.md) ·
   [Using Portly from your other PCs](docs/setup/other-pcs.md)

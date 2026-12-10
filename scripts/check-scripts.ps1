@@ -27,11 +27,11 @@
        scripts\tests\schtasks-stub.mjs (so the real task is never run).
     4. Runs the native host's node tests (node scripts\check-native-host.mjs).
     5. Runs install-autostart.ps1 -DryRun (both modes), uninstall-autostart.ps1 -DryRun,
-       status.ps1, a start.ps1 argument error, setup.ps1 -DryRun -PagesUrl and -RemoteOrigin, a
-       copy of setup.ps1 -DryRun on this checkout (it says it does not update it), update.ps1
-       -DryRun (a checkout with uncommitted changes is refused unless -AllowDirty), try-branch.ps1
-       -DryRun, the portly command, install-cli.ps1 -DryRun, get-extension.ps1 (into a temporary
-       folder, from a zip made there) and publish-static.ps1 -DryRun (against
+       status.ps1, a start.ps1 argument error, setup.ps1 -DryRun -PagesUrl, -RemoteOrigin and
+       -RemoteLogin, a copy of setup.ps1 -DryRun on this checkout (it says it does not update it),
+       update.ps1 -DryRun (a checkout with uncommitted changes is refused unless -AllowDirty),
+       try-branch.ps1 -DryRun, the portly command, install-cli.ps1 -DryRun, get-extension.ps1 (into
+       a temporary folder, from a zip made there) and publish-static.ps1 -DryRun (against
        throwaway repositories in a temporary folder: clones level with, behind, ahead of and
        diverged from their origin, and one whose origin cannot be fetched) in child processes of
        Windows PowerShell 5.1 and PowerShell 7 (when installed), and verifies that the scheduled
@@ -215,6 +215,8 @@ Assert-That -Name 'Select-PtSupervisorProcesses keeps real children, skips recyc
 Assert-That -Name 'Select-PtSupervisorProcesses handles no processes' -Condition (@(Select-PtSupervisorProcesses -Processes @() -RepoRoot $fakeRoot).Count -eq 0)
 Assert-That -Name 'Format-PtProcessList (program names where known)' -Condition (
     (Format-PtProcessList -Trees $trees) -eq 'supervisor node.exe PID 10 (server PID 11); supervisor PID 20' -and (Format-PtProcessList -Trees @()) -eq 'none') -Detail (Format-PtProcessList -Trees $trees)
+Assert-That -Name 'Format-PtProcessNames lists each program with its PID' -Condition (
+    (Format-PtProcessNames -Trees $trees) -eq 'node.exe (PID 10), server (PID 11), supervisor (PID 20)' -and (Format-PtProcessNames -Trees @()) -eq 'none') -Detail (Format-PtProcessNames -Trees $trees)
 # The task running Portly's copies of node.exe: conhost -> portly-supervisor.exe -> portly-server.exe.
 $copyDir = 'C:\Users\you\AppData\Local\Portly\node'
 $namedProcesses = @(
@@ -226,6 +228,8 @@ $namedTrees = @(Select-PtSupervisorProcesses -Processes $namedProcesses -RepoRoo
 Assert-That -Name 'Select-PtSupervisorProcesses finds portly-supervisor.exe and its portly-server.exe (not conhost)' -Condition (
     $namedTrees.Count -eq 1 -and $namedTrees[0].SupervisorId -eq 41 -and (@($namedTrees[0].ChildIds) -join ',') -eq '42' -and
     (Format-PtProcessList -Trees $namedTrees) -eq 'supervisor portly-supervisor.exe PID 41 (server portly-server.exe PID 42)') -Detail (Format-PtProcessList -Trees $namedTrees)
+Assert-That -Name 'Format-PtProcessNames shows portly-supervisor.exe and portly-server.exe with their PIDs' -Condition (
+    (Format-PtProcessNames -Trees $namedTrees) -eq 'portly-supervisor.exe (PID 41), portly-server.exe (PID 42)') -Detail (Format-PtProcessNames -Trees $namedTrees)
 # Stale servers: a listener running index.ts with no supervisor above it.
 $staleProcesses = @($namedProcesses) + @(
     [pscustomobject]@{ ProcessId = 50; ParentProcessId = 3; Name = 'node.exe'; CommandLine = '"C:\nvm4w\nodejs\node.exe" server\src\index.ts' }
@@ -246,6 +250,39 @@ Assert-That -Name 'Get-PtPagesSubfolder takes the one path segment of a <user>.g
     (Get-PtPagesSubfolder -PagesUrl 'https://me.github.io/portly/' -PublicRepoPath 'C:Codeportly-pages') -eq '' -and
     (Get-PtPagesSubfolder -PagesUrl 'https://me.github.io/a/b/' -PublicRepoPath 'C:Codeme.github.io') -eq '' -and
     (Get-PtPagesSubfolder -PagesUrl $null -PublicRepoPath 'C:Codeme.github.io') -eq '')
+$previewProcesses = @(
+    [pscustomobject]@{ ProcessId = 60; ParentProcessId = 3; Name = 'node.exe'; CommandLine = '"C:\nvm4w\nodejs\node.exe" "C:\Code\Portly\node_modules\vite\bin\vite.js" preview --mode static' }
+    [pscustomobject]@{ ProcessId = 61; ParentProcessId = 3; Name = 'node.exe'; CommandLine = '"node.exe" "C:\Code\Other\node_modules\vite\bin\vite.js" preview --mode static' }
+    [pscustomobject]@{ ProcessId = 62; ParentProcessId = 3; Name = 'node.exe'; CommandLine = '"node.exe" "C:\Code\Portly\node_modules\vite\bin\vite.js" --port 5175' }
+    [pscustomobject]@{ ProcessId = 63; ParentProcessId = 3; Name = 'svchost.exe'; CommandLine = 'C:\Windows\System32\svchost.exe -k netsvcs' }
+)
+$previewListeners = @(60, 61, 62, 63) | ForEach-Object { [pscustomobject]@{ Address = '::1'; ProcessId = $_ } }
+$previewIds = (@(Select-PtStaleViteServers -Processes $previewProcesses -Listeners $previewListeners | ForEach-Object { $_.ProcessId }) -join ',')
+Assert-That -Name 'Select-PtStaleViteServers picks only Vite run from a Portly checkout' -Condition (
+    $previewIds -eq '60,62' -and @(Select-PtStaleViteServers -Processes $previewProcesses -Listeners $null).Count -eq 0) -Detail $previewIds
+$strayText = Format-PtStrayServers -Strays @(
+    [pscustomobject]@{ ProcessId = 50; Name = 'node.exe'; Kind = 'server'; Ports = @(5790) }
+    [pscustomobject]@{ ProcessId = 60; Name = 'node.exe'; Kind = 'vite'; Ports = @(5175, 5176) })
+$portlyFound = Select-PtPortlyListeners -Processes (@($staleProcesses) + @($previewProcesses)) -Listeners @(
+        [pscustomobject]@{ ProcessId = 42; Port = 5757 }, [pscustomobject]@{ ProcessId = 50; Port = 5790 },
+        [pscustomobject]@{ ProcessId = 51; Port = 135 }, [pscustomobject]@{ ProcessId = 60; Port = 5175 },
+        [pscustomobject]@{ ProcessId = 61; Port = 5200 })
+$portlyText = (@($portlyFound | ForEach-Object { "$($_.ProcessId):$($_.Kind):$($_.SupervisorId):$($_.Ports -join '+')" }) -join ',')
+Assert-That -Name 'Select-PtPortlyListeners sorts Portly listeners into task, server and vite, with the task server''s supervisor' -Condition (
+    $portlyText -eq '42:task:41:5757,50:server::5790,60:vite::5175') -Detail $portlyText
+$okHealth = [pscustomobject]@{ Ok = $true; Vault = 'ready'; Listeners = @() }
+$overallTexts = @(
+    (Get-PtOverallStatus -Health $okHealth -Strays @()),
+    (Get-PtOverallStatus -Health $okHealth -Strays @([pscustomobject]@{ ProcessId = 1 })),
+    (Get-PtOverallStatus -Health ([pscustomobject]@{ Ok = $true; Vault = 'locked'; Listeners = @() }) -Strays $null),
+    (Get-PtOverallStatus -Health ([pscustomobject]@{ Ok = $false; Vault = $null; Listeners = @() }) -Strays @()),
+    (Get-PtOverallStatus -Health ([pscustomobject]@{ Ok = $false; Vault = $null; Listeners = @([pscustomobject]@{ ProcessId = 9 }) }) -Strays @())
+) | ForEach-Object { "$($_.State):$($_.Text):$($_.Detail)" }
+Assert-That -Name 'Get-PtOverallStatus: Healthy, Warnings (other servers, vault), Not running, Errors' -Condition (
+    ($overallTexts -join '|') -eq 'Ok:Healthy:|Warn:Warnings:1 other server|Warn:Warnings:vault locked|Bad:Not running:portly start starts it|Bad:Errors:the port is taken but Portly does not answer') -Detail ($overallTexts -join '|')
+Assert-That -Name 'Format-PtStrayServers names each stray Portly process with its ports' -Condition (
+    $strayText -eq 'Portly server node.exe PID 50 on port 5790; Vite node.exe PID 60 on ports 5175, 5176' -and
+    (Format-PtStrayServers -Strays @()) -eq 'none' -and (Format-PtStrayServers -Strays $null) -eq 'unknown') -Detail $strayText
 Assert-That -Name 'Select-PtStaleServers handles no listeners' -Condition (
     @(Select-PtStaleServers -Processes $staleProcesses -Listeners @()).Count -eq 0 -and @(Select-PtStaleServers -Processes $staleProcesses -Listeners $null).Count -eq 0)
 Assert-That -Name 'Format-PtTaskResult 0x80070002 names the task''s program' -Condition ((Format-PtTaskResult 2147942402) -match 'portly-supervisor\.exe is missing')
@@ -1493,7 +1530,7 @@ try {
 
             $statusOk = & $run 'status.ps1' @('-Port', "$($ports.ok)")
             Assert-That -Name 'status.ps1 exits 0 when Portly answers' -Condition (
-                $statusOk.ExitCode -eq 0 -and $statusOk.Text.Contains('OK - running at') -and $statusOk.Text.Contains('vault is locked')) -Detail $statusOk.Text
+                $statusOk.ExitCode -eq 0 -and $statusOk.Text.Contains('Portly answers at') -and $statusOk.Text.Contains('credentials are locked')) -Detail $statusOk.Text
 
             $statusView = & $run 'status.ps1' @('-Port', "$($ports.ok)", '-View', 'Status')
             $healthAt = $statusView.Text.IndexOf('Health')
@@ -1557,8 +1594,8 @@ try {
                 $remoteDry.Text.Contains('tailscale serve --bg 5758') -and
                 $remoteDry.Text.Contains('Dry run finished; nothing was changed.')) -Detail $remoteDry.Text
             $remoteOff = & $run 'setup.ps1' ($remoteArgs + @('off'))
-            Assert-That -Name 'setup.ps1 -DryRun -RemoteOrigin off says it removes both variables' -Condition (
-                $remoteOff.ExitCode -eq 0 -and $remoteOff.Text.Contains('removing the user environment variables PORTLY_REMOTE_ORIGIN and PORTLY_REMOTE_PORT')) -Detail $remoteOff.Text
+            Assert-That -Name 'setup.ps1 -DryRun -RemoteOrigin off says it removes the three variables' -Condition (
+                $remoteOff.ExitCode -eq 0 -and $remoteOff.Text.Contains('removing the user environment variables PORTLY_REMOTE_ORIGIN, PORTLY_REMOTE_PORT and PORTLY_REMOTE_LOGIN')) -Detail $remoteOff.Text
             foreach ($badRemote in @('http://pc.tailnet.ts.net', 'pc.tailnet.ts.net', 'https://pc.tailnet.ts.net/portly', 'https://pc.tailnet.ts.net/?x=1', 'https://user:pw@pc.tailnet.ts.net')) {
                 $remoteBad = & $run 'setup.ps1' ($remoteArgs + @($badRemote))
                 Assert-That -Name "setup.ps1 refuses -RemoteOrigin '$badRemote' before installing anything" -Condition (
@@ -1567,6 +1604,30 @@ try {
             }
             Assert-That -Name 'setup.ps1 -DryRun left the user environment variable PORTLY_REMOTE_ORIGIN alone' -Condition (
                 [System.Environment]::GetEnvironmentVariable('PORTLY_REMOTE_ORIGIN', 'User') -ceq $remoteBefore)
+
+            # setup.ps1 -DryRun -RemoteLogin (Tailscale sign-in): checked, never echoed, only printed.
+            $loginArgs = @('-DryRun', '-NoBrowser', '-SkipAutostart', '-SkipCli', '-RemoteOrigin', 'https://pc.tailnet.ts.net', '-RemoteLogin')
+            $loginBefore = [System.Environment]::GetEnvironmentVariable('PORTLY_REMOTE_LOGIN', 'User')
+            $loginDry = & $run 'setup.ps1' ($loginArgs + @('Someone@Example.test'))
+            Assert-That -Name 'setup.ps1 -DryRun -RemoteLogin says it sets the variable, without the login, and changes nothing' -Condition (
+                $loginDry.ExitCode -eq 0 -and $loginDry.Text.Contains('PORTLY_REMOTE_LOGIN to your Tailscale login') -and
+                -not $loginDry.Text.ToLowerInvariant().Contains('someone@example.test') -and
+                $loginDry.Text.Contains('Dry run finished; nothing was changed.')) -Detail $loginDry.Text
+            $loginOff = & $run 'setup.ps1' ($loginArgs + @('off'))
+            Assert-That -Name 'setup.ps1 -DryRun -RemoteLogin off says it removes the variable' -Condition (
+                $loginOff.ExitCode -eq 0 -and $loginOff.Text.Contains('Tailscale sign-in off: removing the user environment variable PORTLY_REMOTE_LOGIN')) -Detail $loginOff.Text
+            foreach ($badLogin in @('someone', 'someone@a@b', 'some one@example.test', '@example.test')) {
+                $loginBad = & $run 'setup.ps1' ($loginArgs + @($badLogin))
+                Assert-That -Name "setup.ps1 refuses -RemoteLogin '$badLogin' before installing anything" -Condition (
+                    $loginBad.ExitCode -eq 1 -and $loginBad.Text.Contains('-RemoteLogin must be') -and
+                    -not $loginBad.Text.Contains('Installing dependencies')) -Detail $loginBad.Text
+            }
+            $loginNoOrigin = & $run 'setup.ps1' @('-DryRun', '-NoBrowser', '-SkipAutostart', '-SkipCli', '-RemoteOrigin', 'off', '-RemoteLogin', 'someone@example.test')
+            Assert-That -Name 'setup.ps1 refuses -RemoteLogin without the address other PCs use' -Condition (
+                $loginNoOrigin.ExitCode -eq 1 -and $loginNoOrigin.Text.Contains('-RemoteLogin needs the address other PCs use') -and
+                -not $loginNoOrigin.Text.Contains('removing the user environment variables')) -Detail $loginNoOrigin.Text
+            Assert-That -Name 'setup.ps1 -DryRun left the user environment variable PORTLY_REMOTE_LOGIN alone' -Condition (
+                [System.Environment]::GetEnvironmentVariable('PORTLY_REMOTE_LOGIN', 'User') -ceq $loginBefore)
 
             # A copy of setup.ps1 (as irm | iex runs it) pointed at an existing checkout says it
             # does not update that checkout, and how to.

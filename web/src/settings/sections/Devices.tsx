@@ -9,7 +9,8 @@
  *   the main PC (Portly's own page or the paired Pages site): a connected PC sees the list without
  *   the buttons and a line saying where to approve;
  * - *Connected PCs*: each device with its browser, when it connected and was last used, a "This
- *   PC" badge for the page's own device, and **Remove**, which stops its cookie at once. Other PCs
+ *   PC" badge for the page's own device, "Signed in with Tailscale" for one that needed no approval
+ *   (`PORTLY_REMOTE_LOGIN`; the Other PCs card then says Tailscale sign-in is on), and **Remove**, which stops its cookie at once. Other PCs
  *   are managed from the main PC (its own page or the paired Pages site): on another PC only
  *   **Disconnect this PC** is offered, which removes that PC's own device.
  * - *Connected phones*, once there is one: `reporter` devices, which can report what is playing and
@@ -41,6 +42,8 @@ import styles from '../../styles/settings.module.css';
 
 /** Stands where a PC's browser would: a helper app has none, and this is what matters about it. */
 const REPORTER_BADGE = 'Reports what is playing';
+/** A device approved by itself because Tailscale named the owner's login (PORTLY_REMOTE_LOGIN). */
+const TAILSCALE_BADGE = 'Signed in with Tailscale';
 
 /** Most recently active first (last use, else connection time). */
 function byRecentUse(a: DeviceSummary, b: DeviceSummary): number {
@@ -142,7 +145,15 @@ function DevicesOnServer() {
         {data.remoteOrigin === null ? (
           <RemoteSetupSteps />
         ) : (
-          <FactList items={[{ label: 'Address for other PCs', value: <ExternalLink href={data.remoteOrigin}>{data.remoteOrigin}</ExternalLink> }]} />
+          <>
+            <FactList items={[{ label: 'Address for other PCs', value: <ExternalLink href={data.remoteOrigin}>{data.remoteOrigin}</ExternalLink> }]} />
+            {data.tailscaleSignIn ? (
+              <p className={styles.intro}>
+                Tailscale sign-in is on: a device signed in to Tailscale as you connects without approval and shows up under Connected PCs
+                as <strong>{TAILSCALE_BADGE}</strong>. Remove any you don’t recognize.
+              </p>
+            ) : null}
+          </>
         )}
       </SettingsCard>
 
@@ -288,6 +299,7 @@ function DeviceRow({ device }: { device: DeviceSummary }) {
           <span className={styles.itemTitle}>{device.label}</span>
           <Badge tone="neutral">{reporter ? REPORTER_BADGE : device.browser}</Badge>
           {device.current ? <Badge tone="success">This PC</Badge> : null}
+          {device.approvedVia === 'tailscale' ? <Badge tone="accent">{TAILSCALE_BADGE}</Badge> : null}
         </div>
         <span className={styles.itemMeta}>
           Connected <RelativeTime date={device.createdAt} />
