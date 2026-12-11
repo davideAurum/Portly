@@ -1936,7 +1936,10 @@ Items:
   "Your main PC isn't answering", keeps the last view read-only (changes fail at once) and carries
   on by itself when it answers (ARCHITECTURE §16). Step 3, built 2026-12-10: Settings -> Import
   & export on such a page offers *This browser's old copy*, downloaded and then removed, or removed
-  after a confirmation. Not built: step 4 (the rest of §16's two-dataset rule and the guides).
+  after a confirmation. Step 4, done 2026-12-11: ARCHITECTURE §16's rule (the server is the only
+  store of a paired or connected browser) and the guides (pages-local-server, other-pcs,
+  static-build, troubleshooting, README) rewritten. Phase 2 is built; not yet released, and its
+  real checks are the rows below.
 
 ## Checks never run for real
 

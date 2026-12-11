@@ -20,6 +20,11 @@ once. Nothing opens a port on your network, and nothing goes through a cloud.
 4. From then on the other PC uses Portly like the main one. Its login lasts 30 days of inactivity
    and renews while in use (a cookie on the Tailscale address; on the Pages site, a secret this
    browser keeps for the site). **Remove** in Settings → Devices on the main PC cuts it off at once.
+5. When the main PC is off or out of reach (asleep, or this PC is away from the tailnet), the page
+   says *Your main PC isn't answering* and keeps the last view, read-only, until it answers again;
+   nothing you change is saved meanwhile. It never switches to a copy of its own, so every PC
+   always shows the main PC's data. Settings → Import & export offers once to download, then remove,
+   the copy this browser kept before it connected.
 
 What stays on the main PC: signing in to Google and Microsoft accounts (their sign-in comes back
 to the main PC), resetting the credential vault, importing the main PC's browser bookmarks,

@@ -207,8 +207,9 @@ PC Tailscale answers with an error while the server is down:
 4. **Nothing after 5 minutes:** "Portly has not come back. Check the main PC, or run `portly
    --status` there."
 
-A Pages site page open at the same time treats the outage like any other: it may switch to the
-browser's copy after 45 s and comes back by itself. It shows the result on its next look at
+A Pages site page open at the same time treats the outage like any other: after 45 s it shows
+"isn't answering" and keeps the last view, read-only (since 0.2.0-alpha.12, B.11; before, it
+switched to the browser's copy), and comes back by itself. It shows the result on its next look at
 `GET /api/update`.
 
 The extension may ask to start the server during this, as it does today: `install.ps1` disables

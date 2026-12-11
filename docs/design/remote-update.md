@@ -155,7 +155,8 @@ When the server is back
 - **The 45-second grace.** Today a page whose server is gone for 45 s
   (`web/src/localServer/controller.ts:119`) switches to the browser's own copy, a separate dataset,
   and comes back by itself later. An update could outlast that, so the page would need an "update
-  running" pause, as permission waits have.
+  running" pause, as permission waits have. (Since 0.2.0-alpha.12, B.11, such a page keeps the last
+  view read-only instead of switching, so this no longer applies.)
 - **The result has to be kept in a file**, because the server is down when it happens. Rollback can
   only be reported by a version that already has this feature.
 - **Silence is the weak spot.** If the update fails and the old version doesn't start either,

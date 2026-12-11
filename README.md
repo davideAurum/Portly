@@ -154,8 +154,9 @@ Publishing goes to a separate **public** repository made for the site (a new, em
 privacy notes are in [docs/setup/static-build.md](docs/setup/static-build.md).
 
 **Hybrid mode.** When Portly also runs on the PC, the published site can use it: a browser paired
-once on Portly's own page gets Portly's data and every feature while it runs, and the site's own
-in-browser copy otherwise (two separate datasets, no sync). The new-tab extension follows Portly on
+once on Portly's own page gets Portly's data and every feature; while Portly isn't running it shows
+the last view, read-only, until Portly is back. Only a browser that was never paired uses the site's
+own in-browser copy (the two are never synced). The new-tab extension follows Portly on
 this PC: it opens the Pages site when the server has one. Set-up:
 [docs/setup/pages-local-server.md](docs/setup/pages-local-server.md) (server: `PORTLY_PAGES_URL`;
 build: `PORTLY_STATIC_SERVER`, default `http://127.0.0.1:5757`, `off` to disable).

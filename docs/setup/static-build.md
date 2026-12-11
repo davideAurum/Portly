@@ -253,8 +253,9 @@ you no longer want it, and revoke the token in GitHub's settings.
 When the Portly server also runs on the PC you browse from, the published site can use it: once
 you have paired the browser with it (a one-time approval on Portly's own page), every page load
 that finds Portly running uses Portly's data and everything the server adds — calendars, mail,
-feeds, accounts, page titles and icons, all search suggestions. When Portly isn't running, the
-site uses this browser's copy as described above, and the footer says **Browser only** (in a
+feeds, accounts, page titles and icons, all search suggestions. When Portly isn't running, a
+paired browser keeps showing the last view, read-only, until Portly is back. A browser that hasn't
+been paired uses this browser's copy as described above, and the footer says **Browser only** (in a
 browser that has not looked for Portly yet, **Not checked**, until you click it and choose **Look
 for Portly on this PC**);
 **Settings → Diagnostics** then shows this site and this browser, and offers **Open diagnostics on

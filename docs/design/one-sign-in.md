@@ -1,9 +1,9 @@
 # One sign-in, and the same Portly in every browser
 
 Decided by the owner on 2026-12-09 (ROADMAP B.11). Phase 1 (Tailscale sign-in) was built the same
-day and is described in ARCHITECTURE §4.1 and §20. Phase 2 is being built in steps: step 1 (shared
+day and is described in ARCHITECTURE §4.1 and §20. Phase 2 was built in four steps: step 1 (shared
 settings), step 2 (the read-only last view, §16) and step 3 (the old copy's export, then removal)
-on 2026-12-10; step 4 is not built.
+on 2026-12-10, step 4 (§16's rule and the guides) on 2026-12-11. Neither phase is released yet.
 
 ## The problem
 

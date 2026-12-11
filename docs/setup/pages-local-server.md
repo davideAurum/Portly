@@ -4,23 +4,30 @@ Your Portly Pages site (the [browser-only build](static-build.md) published on G
 use the Portly server running on this PC instead of its own copy of your data. Once this browser
 is **paired** with the server, the site shows exactly what `http://localhost:5757` shows — the same
 settings, layouts, bookmarks, icons and uploads, Todoist, weather, calendars, mail, feeds and
-accounts — and every change goes to the server. When Portly isn't running, the site falls back to
-the copy it keeps in this browser. This is called *hybrid mode*.
+accounts — and every change goes to the server. When Portly isn't running, a paired browser keeps
+showing the last view, read-only, until Portly is back. Only a browser that was never paired uses
+the copy Portly keeps in the browser. This is called *hybrid mode*.
 
 Pair Portly only with a Pages site you publish and control yourself. A paired site can use your
 Portly's data and accounts, and so can any script that site ever publishes:
 `https://davideaurum.github.io/portly/` is the developer's own site, not one to pair with.
 
-- **Two separate sets of data, no syncing.** What you change while the site uses Portly on this
-  PC is saved on the server; what you change while it uses this browser's copy stays in this
-  browser. Neither is copied into the other. (Export / import moves data between them when you want
-  to.) Once this browser uses Portly, **Settings -> Import & export** shows *This browser's old
-  copy*: **Download and remove** saves it as a file you can import later and then deletes it from
-  the browser; **Remove without downloading** deletes it after asking. Your sign-ins in that copy
-  and its launch pad sync setup go with it. Nothing is removed until you choose one.
+- **Once paired, Portly is the only place your data lives.** Everything you change is saved on
+  the server. When Portly stops answering (the PC is off, asleep or restarting), the page says
+  *Portly on this PC isn't answering*, shows the last view read-only, and carries on by itself when
+  Portly is back; changes wait until then. The copy kept in the browser is used only by a browser
+  that was never paired, or when Portly no longer accepts this browser: its pairing was removed, a
+  different Portly answers, Portly and the site are versions that can't work together, or the
+  browser blocks access. The two are never copied into each other (export / import moves data
+  between them when you want to).
+- **The browser's old copy goes once.** Once this browser uses Portly, **Settings -> Import &
+  export** shows *This browser's old copy*: **Download and remove** saves it as a file you can
+  import later and then deletes it from the browser; **Remove without downloading** deletes it after
+  asking. Your sign-ins in that copy and its launch pad sync setup go with it. Nothing is removed
+  until you choose one.
 - **One page load, one source.** A page never mixes the two: it decides when it loads, and when
-  the right source changes (Portly started or stopped for good, the pairing was removed) it
-  reloads itself. If you are busy — a dialog is open, you are editing the layout or typing — it
+  the right source changes (this browser was paired or disconnected, or Portly no longer accepts
+  it) it reloads itself. If you are busy — a dialog is open, you are editing the layout or typing — it
   waits and shows a banner with **Switch now** instead. A tab in the background waits until you
   switch to it, checks Portly once more and then reloads, so pairing or disconnecting in one tab
   doesn't reload all your other tabs at the same moment.
@@ -168,7 +175,7 @@ The status in the footer says where the page's data comes from:
 | --- | --- |
 | **Connected · v…** | The page uses Portly on this PC. |
 | **Reconnecting…** | Portly stopped answering. The page keeps showing the last saved data and keeps trying. After about 45 seconds without an answer a banner says *Portly on this PC isn't answering* (*Your main PC isn't answering* when this browser is connected to another PC): the page stays as it was, read-only, so changes aren't saved until Portly is back. **Check again** looks at once; otherwise the page keeps looking and carries on by itself when Portly answers. It no longer switches to this browser's copy. |
-| **Browser only** | Portly isn't running (or not on the port the site was built for); the panel it opens says *Not detected*. The page uses this browser's copy; in a paired browser it switches by itself once Portly answers (*Connected to Portly on this PC*). An unpaired browser looks again when you come back to the tab, at most every 5 minutes, or at once with **Check again**. |
+| **Browser only** | Portly isn't running (or not on the port the site was built for); the panel it opens says *Not detected*. The page uses this browser's copy. A paired browser normally shows **Reconnecting…** instead; it shows this only when it was already on its own copy (for example, it last ran before this version), and it switches by itself once Portly answers (*Connected to Portly on this PC*). An unpaired browser looks again when you come back to the tab, at most every 5 minutes, or at once with **Check again**. |
 | **Not checked** | The site hasn't looked yet (not paired, and the browser hasn't granted the permission). Use **Look for Portly on this PC**. |
 | **Waiting for permission** | The browser's permission prompt is open: answer it. A background tab can't show it — switch to the tab. |
 | **Blocked by browser** | You (or a policy) denied the permission. See [Troubleshooting](#troubleshooting). |
@@ -201,8 +208,8 @@ While the page uses Portly on this PC:
 - **Paired browsers:** **Settings → About → Paired browsers** (on the site while it uses Portly,
   or on Portly's own page when offline) lists every paired browser
   (named after the browser and system, for example *Chrome on Windows*) with when it was paired and
-  last used. **Revoke** removes one; that browser's site notices at its next request and falls back
-  to its own copy. A pairing marked **Old address** was made for a Pages address you no longer use
+  last used. **Revoke** removes one; that browser's site notices at its next request and goes back
+  to a copy kept in that browser (a new, empty one if its old copy was removed). A pairing marked **Old address** was made for a Pages address you no longer use
   (after changing `PORTLY_PAGES_URL`): it no longer works — revoke it.
 
 Pairings that were never used are removed after a day, and Portly keeps at most 20 (pairing

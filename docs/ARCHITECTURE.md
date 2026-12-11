@@ -1909,9 +1909,13 @@ git history; the section number is kept so later section numbers stay stable.
 The browser-only build (`npm run build:static`, published on GitHub Pages; in-browser backend in `web/src/static/`,
 user guide `docs/setup/static-build.md`) can use the Portly server running on the same PC. Decisions: when this
 browser is paired with that server and the server answers, the Pages site uses the server for **everything**, exactly
-like the server's own page; otherwise it uses its in-browser copy. The two datasets are separate (no sync). A
-server-backend page offers once, in Settings -> Import & export, to download the browser's own copy and then remove it
-(B.11 phase 2, since 0.2.0-alpha.12; below, *This browser's old copy*). Pairing
+like the server's own page. **The server is the only store of a paired or connected browser** (B.11 phase 2, since
+0.2.0-alpha.12): while it is away, the page keeps the last view, read-only (*Controller* below), and never switches to
+the in-browser copy for that. The in-browser copy is used by a browser that never paired or connected, and by one the
+server refused or can't serve (revoked, another instance, another API version, the permission blocked); a paired
+browser whose last load fell back before 0.2.0-alpha.12 starts on it until the server answers once. The two datasets
+are never synced. A server-backend page offers once, in Settings -> Import & export, to download the browser's own
+copy and then remove it (below, *This browser's old copy*). Pairing
 happens once, on the server's own page. Everything else, account sign-in, OAuth client setup, approving other PCs (§20)
 and the vault reset included, happens on the Pages site: there is one page. The server's own page forwards to the Pages
 site (keeping the query and hash, so the OAuth callback's `?oauth=` result arrives there) unless it is approving a
