@@ -1909,7 +1909,9 @@ git history; the section number is kept so later section numbers stay stable.
 The browser-only build (`npm run build:static`, published on GitHub Pages; in-browser backend in `web/src/static/`,
 user guide `docs/setup/static-build.md`) can use the Portly server running on the same PC. Decisions: when this
 browser is paired with that server and the server answers, the Pages site uses the server for **everything**, exactly
-like the server's own page; otherwise it uses its in-browser copy. The two datasets are separate (no sync). Pairing
+like the server's own page; otherwise it uses its in-browser copy. The two datasets are separate (no sync). A
+server-backend page offers once, in Settings -> Import & export, to download the browser's own copy and then remove it
+(B.11 phase 2, since 0.2.0-alpha.12; below, *This browser's old copy*). Pairing
 happens once, on the server's own page. Everything else, account sign-in, OAuth client setup, approving other PCs (§20)
 and the vault reset included, happens on the Pages site: there is one page. The server's own page forwards to the Pages
 site (keeping the query and hash, so the OAuth callback's `?oauth=` result arrives there) unless it is approving a
@@ -1932,6 +1934,21 @@ page connected that way is marked `remoteClient` (what only the main PC can do i
 from another PC); `startPairing` does nothing; the wording says "your main PC" (`state.remoteOrigin`), and the
 switch toast carries `:remote` (`<target>:<reason>:remote`) so it can name the main PC after the record is gone. One
 server per browser: a paired browser is told to disconnect first, a connected one is not offered pairing.
+
+**This browser's old copy.** A server-backend Pages page never runs the in-browser backend, so the copy in this
+browser (IndexedDB `portly-static:<base>`) is old: it holds what the browser had before it was paired or connected,
+and what changed in it never reached the server. `settings/sections/OldCopyCard.tsx` shows a card first in
+Settings -> Import & export, only on such a page and only while that database exists and holds anything
+(`static/oldCopy.ts` `findOldCopy`, which opens it only if it exists and never creates it). **Download and remove**
+builds the usual export file (`buildExport`) straight from the stored slices, with no first-run data, backend start-up,
+launch pad sync or cross-tab messages, saves it as `portly-browser-copy-<date>.json`, and only then deletes the
+database (`removeOldCopy`); a copy that can't be read is not removed. **Remove without downloading** asks first. The
+export never carries tokens or sign-ins, so the browser-only sign-ins and the launch pad sync settings of that copy go
+with it. Another tab still on the browser copy closes its connection when asked (`IndexedDbStorage`'s
+`onversionchange`) and asks for a reload; if one holds on for 10 s the card says the copy goes once those tabs are
+closed. Nothing is removed on its own, and a browser that later goes back to the browser backend (disconnected,
+revoked, incompatible, blocked) starts a fresh copy. The module is imported behind `__PORTLY_STATIC__`, so the server
+build never carries it.
 
 **One backend per page load.** In the Pages build each page load picks `browser` or `server` before the first render
 and keeps it, so no request of one dataset can reach the other and capabilities are per-load constants. When the right

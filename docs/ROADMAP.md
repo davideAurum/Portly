@@ -1934,8 +1934,9 @@ Items:
   drafts stay per browser; the design says why). Step 2, built 2026-12-10: a page on the main PC
   no longer switches to the browser's copy when the main PC stops answering; after 45 s it says
   "Your main PC isn't answering", keeps the last view read-only (changes fail at once) and carries
-  on by itself when it answers (ARCHITECTURE §16). Not built: step 3 (export, then removal) and
-  step 4 (the rest of §16's two-dataset rule and the guides).
+  on by itself when it answers (ARCHITECTURE §16). Step 3, built 2026-12-10: Settings -> Import
+  & export on such a page offers *This browser's old copy*, downloaded and then removed, or removed
+  after a confirmation. Not built: step 4 (the rest of §16's two-dataset rule and the guides).
 
 ## Checks never run for real
 
@@ -1945,6 +1946,7 @@ date and the outcome once a row has been run for real.
 
 | Check | From | Planned in | Result |
 | --- | --- | --- | --- |
+| This browser's old copy (B.11 phase 2, step 3) in a real browser: the card shown on a page using the main PC whose browser still holds its own copy, *Download and remove* saving a file that imports on the browser-only site and then deleting the copy (gone from the browser's site data), *Remove without downloading* after the confirmation, and another tab still on the browser copy asking for a reload; only tests against a fake IndexedDB and component tests in jsdom ran | B.11 phase 2 step 3, 2026-12-10 | the owner, after the next release, on another PC | not yet |
 | The read-only last view (B.11 phase 2, step 2) on real PCs: another PC's open page with the main PC stopped showing "Your main PC isn't answering" after about 45 s instead of switching to the browser's copy, a change failing with that message, Check again, the page carrying on by itself when the main PC is back, and a new tab opened while it is away starting on the main PC with the last view; only controller tests with fake timers and component tests in jsdom ran | B.11 phase 2 step 2, 2026-12-10 | the owner, after the next release, on the main PC and another PC | not yet |
 | Shared frosted glass and weather default (B.11 phase 2, step 1) on real PCs: the frosted glass switch reaching a second PC's page, *Frosted glass on this PC* overriding it there only, a browser that had frosted glass on before the update keeping it on, *Every PC uses its own location by default* asking each browser for its own position, and *On this PC* (its own position or a place) changing the weather on one PC only; only component tests in jsdom ran | B.11 phase 2 step 1, 2026-12-10 | the owner, after the next release, on the main PC and another PC | not yet |
 | Tailscale sign-in (B.11 phase 1) on a real tailnet: Serve's `Tailscale-User-Login` matching `PORTLY_REMOTE_LOGIN` so a new browser on another PC connects with no approval (through the Pages site and the Tailscale address), a request from a tagged device still waiting, the "Signed in with Tailscale" marker on the main PC, and `portly status --full` showing "Tailscale login"; only route tests with headers set by hand, the web tests, `setup.ps1 -DryRun -RemoteLogin` and `check-scripts.ps1` ran | B.11 phase 1, 2026-12-09 | the owner, after a release with it is installed on the main PC and the variable is set | not yet |

@@ -6,7 +6,8 @@
  * browser and offered for download (it imports like any export file); the server backs its
  * database up to a file instead. There, launch pad sync also keeps a backup before a sync that
  * replaced or removed much of the launch pad, offered the same way, and the import preview warns
- * that an import replaces the launch pad in every browser that syncs.
+ * that an import replaces the launch pad in every browser that syncs. A Pages page that uses
+ * Portly on a PC first offers to download, then remove, this browser's old copy (`OldCopyCard`).
  */
 import { useRef, useState, type ChangeEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -25,11 +26,13 @@ import { FormFooter, SettingsCard } from '../../ui/Section.tsx';
 import { errorMessage, toast, toastError } from '../../ui/toast.ts';
 import { useFormatters } from '../../lib/format.ts';
 import styles from '../../styles/settings.module.css';
+import { OldCopyCard, offersOldCopy } from './OldCopyCard.tsx';
 import { syncedThrough } from './SyncPointer.tsx';
 
 export default function ImportExportSettings() {
   return (
     <div className={styles.stack}>
+      {offersOldCopy() ? <OldCopyCard /> : null}
       <ExportCard />
       <ImportCard />
       {getCapabilities().browserBackups ? <BackupCards /> : null}

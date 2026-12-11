@@ -19,6 +19,14 @@ holds the browser-only sign-ins) to the new base. It never replaces data the new
 holds, never creates the old database, deletes the old keys and database once the copy went through, and sets the marker
 `portly:base-migrated:<base>` only when everything went through, so a failed run is tried again.
 
+## This browser's old copy
+
+`oldCopy.ts` is for a page that uses Portly on a PC (the server backend), which never runs this
+folder's backend: `findOldCopy` (does the database exist with anything in it; never creates it),
+`exportOldCopy` (the usual export file, read straight from storage with no start-up, seeding or
+sync) and `removeOldCopy` (deletes the database). Settings -> Import & export uses them once
+(`settings/sections/OldCopyCard.tsx`, ARCHITECTURE §16).
+
 ## How a request flows
 
 ```text

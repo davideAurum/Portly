@@ -14,7 +14,10 @@ Portly's data and accounts, and so can any script that site ever publishes:
 - **Two separate sets of data, no syncing.** What you change while the site uses Portly on this
   PC is saved on the server; what you change while it uses this browser's copy stays in this
   browser. Neither is copied into the other. (Export / import moves data between them when you want
-  to.)
+  to.) Once this browser uses Portly, **Settings -> Import & export** shows *This browser's old
+  copy*: **Download and remove** saves it as a file you can import later and then deletes it from
+  the browser; **Remove without downloading** deletes it after asking. Your sign-ins in that copy
+  and its launch pad sync setup go with it. Nothing is removed until you choose one.
 - **One page load, one source.** A page never mixes the two: it decides when it loads, and when
   the right source changes (Portly started or stopped for good, the pairing was removed) it
   reloads itself. If you are busy — a dialog is open, you are editing the layout or typing — it
