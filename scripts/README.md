@@ -117,6 +117,9 @@ The scripts share their output helpers (`Write-PtStep`, `Write-PtOk`, `Write-PtF
   or Errors (`Get-PtOverallStatus`). `portly -v` shows the kind of install. `portly update`
   runs the installer or `update.ps1` in a child PowerShell and shows its lines in the theme,
   with a spinner and the step's elapsed time while it is quiet (`Invoke-PtStreamedProcess`).
+  The spinner line is cut to the window's width (with an ellipsis), so it never wraps and
+  each frame overwrites the last, even for a long step in a narrow window; when the width
+  cannot be read, no spinner is drawn (`Format-PtSpinnerLine`).
 - **Everywhere else** (output redirected to a file or another program, the scheduled tasks,
   the self-checks, the PowerShell ISE) they print plain text with the fixed prefixes `==>`,
   `OK`, `ERROR:` and `WARNING:`, as before. Set `NO_COLOR` or `PORTLY_PLAIN` to get plain

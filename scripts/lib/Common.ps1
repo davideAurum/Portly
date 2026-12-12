@@ -92,6 +92,7 @@ $PtIcons = @{
     Full    = [string][char]0x2588
     Light   = [string][char]0x2591
     Rule    = [string][char]0x2500
+    Ellipsis = [string][char]0x2026
 }
 $PtSpinnerFrames = @(0x280B, 0x2819, 0x2839, 0x2838, 0x283C, 0x2834, 0x2826, 0x2827, 0x2807, 0x280F | ForEach-Object { [string][char]$_ })
 
@@ -128,13 +129,67 @@ function Format-PtBar {
     return (Format-PtStyle Teal ($PtIcons.Full * $filled)) + (Format-PtStyle Mist ($PtIcons.Light * ($Width - $filled)) -Dim)
 }
 
-# Redraws the current line with a spinner frame and $Text (fancy output only).
-function Write-PtSpinnerLine {
-    param([Parameter(Mandatory)][int]$Frame, [AllowEmptyString()][string]$Text)
-    if (-not (Test-PtFancyOutput)) { return }
-    $e = [char]27
+# The console's width in columns, or 0 when it cannot be read (no console, a host without one).
+function Get-PtConsoleWidth {
+    $width = 0
+    try { $width = [System.Console]::WindowWidth } catch { $width = 0 }
+    try {
+        $buffer = [System.Console]::BufferWidth
+        if ($buffer -gt 0 -and ($width -le 0 -or $buffer -lt $width)) { $width = $buffer }
+    } catch { }
+    if ($width -le 0) { return 0 }
+    return [int]$width
+}
+
+# $Text cut to at most $Width characters, ending in an ellipsis when cut; '' when $Width < 1.
+function Format-PtFitText {
+    param([AllowEmptyString()][string]$Text, [Parameter(Mandatory)][int]$Width)
+    if ($Width -lt 1) { return '' }
+    if ($Text.Length -le $Width) { return $Text }
+    return $Text.Substring(0, $Width - 1) + $PtIcons.Ellipsis
+}
+
+# How many columns $Text takes on screen: its length without ANSI escape sequences.
+function Measure-PtVisibleLength {
+    param([AllowEmptyString()][string]$Text)
+    return ($Text -replace "$([char]27)\[[0-9;?]*[A-Za-z]", '').Length
+}
+
+# One spinner frame that fits in $Width columns: the glyph, $Label (plain text, cut with an
+# ellipsis to fit) and $Suffix (already styled: the elapsed time, a bar) after two spaces. The
+# frame takes at most $Width - 1 columns, since filling the last column wraps in some consoles,
+# and then `r returns only to the start of the last row. When the suffix leaves too little room
+# for the label it is dropped. '' when $Width is too small for a frame or unknown (0): then no
+# spinner is drawn at all.
+function Format-PtSpinnerLine {
+    param(
+        [Parameter(Mandatory)][int]$Frame,
+        [AllowEmptyString()][string]$Label,
+        [AllowEmptyString()][string]$Suffix = '',
+        [Parameter(Mandatory)][int]$Width
+    )
+    $room = $Width - 1 - 2  # the last column, then the glyph and its space
+    if ($room -lt 8) { return '' }
     $glyph = Format-PtStyle Teal $PtSpinnerFrames[$Frame % $PtSpinnerFrames.Count] -Bold
-    Write-Host -NoNewline "`r$e[2K$glyph $Text"
+    $labelRoom = $room
+    if ($Suffix -ne '') {
+        $withSuffix = $room - 2 - (Measure-PtVisibleLength $Suffix)
+        if ($withSuffix -ge [Math]::Min(12, $Label.Length)) { $labelRoom = $withSuffix } else { $Suffix = '' }
+    }
+    $line = "$glyph " + (Format-PtStyle Sand (Format-PtFitText -Text $Label -Width $labelRoom))
+    if ($Suffix -ne '') { $line += "  $Suffix" }
+    return $line
+}
+
+# Redraws the current line with a spinner frame, $Label and $Suffix (fancy output only), cut to
+# the console's width so the frame never wraps and each one overwrites the last.
+function Write-PtSpinnerLine {
+    param([Parameter(Mandatory)][int]$Frame, [AllowEmptyString()][string]$Label, [AllowEmptyString()][string]$Suffix = '')
+    if (-not (Test-PtFancyOutput)) { return }
+    $line = Format-PtSpinnerLine -Frame $Frame -Label $Label -Suffix $Suffix -Width (Get-PtConsoleWidth)
+    if ($line -eq '') { return }
+    $e = [char]27
+    Write-Host -NoNewline "`r$e[2K$line"
 }
 
 function Clear-PtSpinnerLine {
@@ -340,7 +395,7 @@ function Invoke-PtStreamedProcess {
             }
             if (-not $moved) {
                 $elapsed = Format-PtElapsed ([System.DateTime]::UtcNow - $stepStarted)
-                Write-PtSpinnerLine -Frame $frame -Text ((Format-PtStyle Sand $step) + '  ' + (Format-PtStyle Mist $elapsed -Dim))
+                Write-PtSpinnerLine -Frame $frame -Label $step -Suffix (Format-PtStyle Mist $elapsed -Dim)
                 $frame++
                 Start-Sleep -Milliseconds 80
             }
@@ -777,7 +832,7 @@ function Wait-PtHealth {
             while ([System.DateTime]::UtcNow -lt $next) {
                 $elapsed = [System.DateTime]::UtcNow - $started
                 $bar = Format-PtBar -Fraction ($elapsed.TotalSeconds / $TimeoutSeconds) -Width 24
-                Write-PtSpinnerLine -Frame $frame -Text ((Format-PtStyle Sand $Activity) + '  ' + $bar + '  ' +
+                Write-PtSpinnerLine -Frame $frame -Label $Activity -Suffix ($bar + '  ' +
                     (Format-PtStyle Mist "$(Format-PtElapsed ([System.TimeSpan]::FromSeconds([Math]::Min($elapsed.TotalSeconds, $TimeoutSeconds)))) / ${TimeoutSeconds}s" -Dim))
                 $frame++
                 Start-Sleep -Milliseconds 80

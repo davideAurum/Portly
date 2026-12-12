@@ -650,6 +650,27 @@ Assert-That -Name 'the Harbor theme is off when output is redirected, and Format
 Assert-That -Name 'ConvertTo-PtProcessArgument quotes spaces, quotes, trailing backslashes and empty arguments' -Condition (
     (ConvertTo-PtProcessArgument 'plain') -ceq 'plain' -and (ConvertTo-PtProcessArgument 'C:\a b\c\') -ceq '"C:\a b\c\\"' -and
     (ConvertTo-PtProcessArgument 'say "hi"') -ceq '"say \"hi\""' -and (ConvertTo-PtProcessArgument '') -ceq '""')
+# The spinner frame never wraps: a wrapped frame makes `r return only to its last row, and the
+# frames of a long step pile up on screen instead of overwriting each other.
+$ellipsis = [string][char]0x2026
+$longLabel = 'Unpacking into C:\Users\you\AppData\Local\Programs\Portly\app.new'
+$fitCut = Format-PtFitText -Text $longLabel -Width 20
+Assert-That -Name 'Format-PtFitText keeps short text and cuts long text to the width with an ellipsis' -Condition (
+    (Format-PtFitText -Text 'short' -Width 20) -ceq 'short' -and $fitCut.Length -eq 20 -and $fitCut.EndsWith($ellipsis) -and
+    $fitCut.StartsWith('Unpacking into C:\U') -and (Format-PtFitText -Text 'abc' -Width 0) -ceq '') -Detail $fitCut
+$styledSuffix = "$([char]27)[2m$([char]27)[38;2;1;2;3m12s$([char]27)[0m"
+Assert-That -Name 'Measure-PtVisibleLength leaves ANSI escapes out' -Condition ((Measure-PtVisibleLength $styledSuffix) -eq 3)
+$frames = @(foreach ($w in 20, 40, 60, 61, 80, 200) { Format-PtSpinnerLine -Frame 3 -Label $longLabel -Suffix $styledSuffix -Width $w })
+$frameLengths = @($frames | ForEach-Object { Measure-PtVisibleLength $_ })
+Assert-That -Name 'Format-PtSpinnerLine fits a long label in width - 1 columns at 20, 40, 60, 61, 80 and 200 columns' -Condition (
+    $frameLengths[0] -le 19 -and $frameLengths[1] -le 39 -and $frameLengths[2] -le 59 -and $frameLengths[3] -le 60 -and
+    $frameLengths[4] -le 79 -and $frameLengths[5] -le 199 -and $frames[2].EndsWith($styledSuffix) -and
+    $frames[2].Contains($ellipsis) -and $frames[5].Contains($longLabel) -and -not $frames[5].Contains($ellipsis)) -Detail ($frameLengths -join ', ')
+$narrowFrame = Format-PtSpinnerLine -Frame 0 -Label $longLabel -Suffix ('x' * 30) -Width 40
+Assert-That -Name 'Format-PtSpinnerLine drops a suffix that leaves the label too little room' -Condition (
+    -not $narrowFrame.Contains('xxx') -and (Measure-PtVisibleLength $narrowFrame) -eq 39) -Detail $narrowFrame
+Assert-That -Name 'Format-PtSpinnerLine draws nothing when the width is unknown (0) or tiny' -Condition (
+    (Format-PtSpinnerLine -Frame 0 -Label 'x' -Width 0) -ceq '' -and (Format-PtSpinnerLine -Frame 0 -Label 'x' -Width 10) -ceq '')
 $fakeStreamed = Join-Path $workDir 'fake-streamed.ps1'
 [System.IO.File]::WriteAllLines($fakeStreamed, [string[]]@('Write-Host "==> A step"', 'Write-Host "OK  done"', '[Console]::Error.WriteLine("on stderr")', 'exit 3'))
 $streamedCode = Invoke-PtStreamedProcess -FilePath (Get-Process -Id $PID).Path -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $fakeStreamed) | Select-Object -Last 1
