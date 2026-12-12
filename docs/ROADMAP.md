@@ -1926,7 +1926,7 @@ Items:
   last view and recovers by itself; every browser shows the same settings. *Status:* decided
   2026-12-09. Phase 1 built the same day (`PORTLY_REMOTE_LOGIN`, `setup.ps1 -RemoteLogin`, the
   "Signed in with Tailscale" marker; ARCHITECTURE §4.1 and §20, docs/setup/other-pcs.md) and tested
-  with fakes and dry runs only (the row in the table below); not yet released. The owner answered
+  with fakes and dry runs only (the row in the table below). The owner answered
   both phase 2 questions the same day: the weather default is shared, with an optional per-PC
   override, and a connected browser's own copy is removed after a one-time export. Phase 2 runs in
   four steps. Step 1, built 2026-12-10: frosted glass and the weather default shared by every
@@ -1938,8 +1938,8 @@ Items:
   & export on such a page offers *This browser's old copy*, downloaded and then removed, or removed
   after a confirmation. Step 4, done 2026-12-11: ARCHITECTURE §16's rule (the server is the only
   store of a paired or connected browser) and the guides (pages-local-server, other-pcs,
-  static-build, troubleshooting, README) rewritten. Phase 2 is built; not yet released, and its
-  real checks are the rows below.
+  static-build, troubleshooting, README) rewritten. Both phases were released in
+  0.2.0-alpha.12 on 2026-12-12; their real checks are the rows below.
 
 ## Checks never run for real
 
