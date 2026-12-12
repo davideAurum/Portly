@@ -4,6 +4,20 @@ What changed in each version of Portly, newest first. The app's version is the o
 `package.json`. The new-tab extension has its own version (in `extension/manifest.json`) and only
 gets a new one when its own code changes. Each entry names the extension version it ships with.
 
+## 0.2.0-alpha.12 (2026-12-12)
+
+The twelfth alpha: one Portly in every browser. A browser that uses your main PC now keeps its data only there, and your Tailscale sign-in can replace approving each PC. Also a Flights widget and `portly stop`. Ships with new-tab extension 0.5.4 (unchanged, so no reload of the extension is needed). Update the main PC soon after the Pages site, so the new shared settings can be saved. None of the one-sign-in changes has been tried on real PCs yet.
+
+### Changes
+- **No more falling back to the browser's own copy.** When the main PC stops answering (off, asleep, restarting, or this PC away from the tailnet), the page waits about 45 seconds, then says *Your main PC isn't answering* with **Check again**, keeps the last view read-only (changes can't be saved meanwhile) and carries on by itself when the main PC is back. It no longer reloads into a separate copy kept in the browser, whose changes never reached the main PC.
+- **This browser's old copy.** On a page that uses the main PC, **Settings → Import & export** offers once to **Download and remove** the copy this browser kept before (the usual export file, then deleted), or **Remove without downloading** after asking. Nothing is removed until you choose. Sign-ins and launch pad sync of that copy go with it.
+- **Frosted glass and the weather default are shared by every browser**, each with an *On this PC* override kept in that browser. A browser that had frosted glass on keeps it on. A weather widget's settings gain *Every PC uses its own location by default* and *On this PC* (same as every PC, this PC's location, or a place).
+- **Sign in with Tailscale instead of approving each PC.** With the opt-in `PORTLY_REMOTE_LOGIN` set to your Tailscale login (`setup.ps1 -RemoteLogin <you>@<provider>` on the main PC), a browser on one of your own Tailscale devices connects without an approval on the main PC. Settings → Devices marks it *Signed in with Tailscale*, and it can be removed there as before. Off by default.
+- **Flights widget.** Tracks flights through FlightAware AeroAPI with your own key (a new FlightAware tile in Settings → Accounts): route, status, times in each airport's time zone, terminal, gate and progress, from flight numbers in the widget's settings and in your calendar events.
+- **`portly stop`** stops Portly's processes on its port (`--all` for every port), never another program. `portly status` opens with a coloured light and a Health section that explains it, and lists Portly servers the task did not start. Starting Portly (`start`, `update`, `dev`) first stops a leftover development server that holds the port.
+- **`portly release`** builds the release package and publishes it and the Pages site in one go, asking first.
+- Docs: a guide for moving the main PC to another PC, and `docs/brand/` is now the design system.
+
 ## 0.2.0-alpha.11 (2026-11-16)
 
 The eleventh alpha: a new `portly` command and a question before `portly update` installs dependencies. Ships with new-tab extension 0.5.4 (unchanged, so no reload of the extension is needed).
