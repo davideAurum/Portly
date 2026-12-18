@@ -29,8 +29,9 @@
  * - `GET /api/devices` [paired] → `DevicesResponse` (the remote origin, whether Tailscale sign-in
  *   is on, the connected devices with `current` for the caller's own, the requests waiting).
  * - `POST /api/devices/requests/:id/approve` [approver] → `{approved: true}` (404 unless pending and
- *   unexpired). The main PC's own page, or a connected full device on its own page (a headless main
- *   PC needs no one at its desktop); the new device records which PC approved it (`approvedBy`) and
+ *   unexpired). The main PC's own page, or a connected full device on its own page that was itself
+ *   approved on the main PC (not by Tailscale sign-in, not by another device: 403 `local_only`; a
+ *   headless main PC needs no one at its desktop); the new device records which PC approved it (`approvedBy`) and
  *   Settings > Devices shows that. The device is made when the other PC polls.
  * - `POST /api/devices/requests/:id/deny` [approver] → 204 (404 unless pending).
  * - `DELETE /api/devices/:id` [same-pc] → 204 (the device's cookie stops working at once), or 404.
@@ -240,7 +241,22 @@ export function register(app: Hono<AppEnv>, ctx: AppContext): void {
     return c.json(body);
   });
 
+  /**
+   * Only a PC that was itself approved on the main PC may approve or deny others: not one let in by
+   * Tailscale sign-in, nor one another PC approved (a chain of approvals ends at the main PC). The main
+   * PC's own page (no device) always may.
+   */
+  const mayDecide = (c: Context<AppEnv>): void => {
+    const byDevice = c.get('deviceId');
+    if (byDevice === undefined) return;
+    const record = devices.list().find((d) => d.id === byDevice);
+    if (record === undefined || record.approvedVia !== 'main-pc' || record.approvedBy !== null) {
+      throw new HttpError(403, 'local_only', 'Only the main PC, or a PC approved on it, can approve or deny requests');
+    }
+  };
+
   app.post('/api/devices/requests/:id/approve', approver(), (c) => {
+    mayDecide(c);
     const id = c.req.param('id');
     // A connected device approving (the gate verified its cookie) is recorded; the main PC's page has none.
     const byDevice = c.get('deviceId');
@@ -252,6 +268,7 @@ export function register(app: Hono<AppEnv>, ctx: AppContext): void {
   });
 
   app.post('/api/devices/requests/:id/deny', approver(), (c) => {
+    mayDecide(c);
     const id = c.req.param('id');
     if (!devices.deny(id)) throw new HttpError(404, 'not_found', 'No request waiting with that id');
     log.info('device request denied', { deviceRequestId: id });

@@ -219,6 +219,20 @@ describe('Devices settings', () => {
     expect(screen.getByRole('button', { name: 'Disconnect this PC' })).toBeInTheDocument();
   });
 
+  it('a PC let in by Tailscale or approved by another PC sees the requests without the buttons', async () => {
+    setCapabilitiesForTests(capabilitiesFor(false, 'server', true));
+    const base = devices();
+    for (const patch of [{ approvedVia: 'tailscale' as const }, { approvedBy: 'Laptop' }]) {
+      const { unmount } = renderWithProviders(<DevicesSettings />, {
+        apiMocks: { 'GET /api/devices': () => ({ ...base, devices: base.devices.map((d) => (d.current ? { ...d, ...patch } : d)) }) },
+      });
+      expect(await screen.findByText('Tablet')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Approve Tablet' })).not.toBeInTheDocument();
+      expect(screen.getByText('Approve on the main PC')).toBeInTheDocument();
+      unmount();
+    }
+  });
+
   it('shows which PC approved a device', async () => {
     setCapabilitiesForTests(capabilitiesFor(false, 'server'));
     const base = devices();

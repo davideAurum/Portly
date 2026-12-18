@@ -141,7 +141,7 @@ Portly accepts the site.
    one). Check that the request shows the same name and code, and choose **Approve**. Choose
    **Deny** for a request you did not make.
    No screen on the main PC (a headless one, or you are connected to it with SSH)? Run these in
-   a shell on the main PC instead (or approve from any PC that is already connected: its Settings → Devices
+   a shell on the main PC instead (or approve from a PC you approved on the main PC: its Settings → Devices
    shows the same Approve and Deny buttons, and the new PC's row says "Approved from <that PC>"):
 
    ```powershell

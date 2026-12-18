@@ -406,6 +406,25 @@ describe('devices routes', () => {
       expect(removal.status).toBe(403);
     });
 
+    it('a PC let in by Tailscale, or approved by another PC, may not approve or deny', async () => {
+      ctx.close();
+      setup({ ...TEST_REMOTE_ENV, ...TEST_PAGES_ENV });
+      const main = connectTestDevice(ctx, { label: 'Desk' });
+      const viaTailscale = connectTestDevice(ctx, { label: 'Auto', via: 'tailscale' });
+      const viaDevice = connectTestDevice(ctx, { label: 'Second', byDevice: main.record.id });
+      const { body } = await ask('Laptop');
+      for (const who of [viaTailscale, viaDevice]) {
+        for (const action of ['approve', 'deny']) {
+          const res = await json<ErrorBody>('POST', `/api/devices/requests/${body.id}/${action}`, { headers: remoteHeaders(who.secret) });
+          expect(res.status, `${who.record.label} ${action}`).toBe(403);
+          expect(res.body.error.code).toBe('local_only');
+        }
+      }
+      expect(ctx.devices.listRequests().map((r) => r.status)).toEqual(['pending']);
+      const ok = await json<{ approved: true }>('POST', `/api/devices/requests/${body.id}/approve`, { headers: remoteHeaders(main.secret) });
+      expect(ok.status).toBe(200);
+    });
+
     it('the Pages site paired on this PC approves and denies, but may not ask to connect', async () => {
       ctx.close();
       setup({ ...TEST_REMOTE_ENV, ...TEST_PAGES_ENV });

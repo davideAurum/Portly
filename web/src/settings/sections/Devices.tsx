@@ -117,10 +117,12 @@ function DevicesOnServer() {
   const caps = getCapabilities();
   // The main PC and a connected PC on Portly's own page may approve (a headless main PC has no desktop to do it
   // on); the Pages site on another PC may not (the server refuses it).
-  const canDecide = !caps.remoteClient || !caps.pagesBuild;
   const fromOtherPc = caps.remoteClient;
   const devices = useDevices({ poll: true });
   const data = devices.data;
+  // A PC let in by Tailscale sign-in, or approved by another PC, may not approve others (the server refuses it).
+  const me = data?.devices.find((d) => d.current);
+  const canDecide = !caps.remoteClient || (!caps.pagesBuild && me !== undefined && me.approvedVia === 'main-pc' && me.approvedBy === null);
 
   if (data === undefined) {
     return (
@@ -183,7 +185,7 @@ function DevicesOnServer() {
         )}
         {!canDecide && data.requests.length > 0 ? (
           <Banner tone="info" title="Approve on the main PC">
-            Open Portly on the main PC, or on a PC that is already connected (Settings → Devices), to approve or deny these requests.
+            Open Portly on the main PC, or on a PC that was approved there (Settings → Devices), to approve or deny these requests.
           </Banner>
         ) : null}
       </SettingsCard>

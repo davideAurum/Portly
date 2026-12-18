@@ -13,10 +13,10 @@ export interface TestDevice {
 }
 
 /** A connected device: its request is approved and claimed at once. Throws when the request limit is hit. */
-export function connectTestDevice(ctx: Pick<AppContext, 'devices'>, input: { label?: string; browser?: string; scope?: DeviceScope } = {}): TestDevice {
+export function connectTestDevice(ctx: Pick<AppContext, 'devices'>, input: { label?: string; browser?: string; scope?: DeviceScope; via?: 'main-pc' | 'tailscale'; byDevice?: string } = {}): TestDevice {
   const created = ctx.devices.createRequest({ label: input.label ?? 'Laptop', browser: input.browser ?? 'Chrome on Windows', scope: input.scope ?? 'full' });
   if (created === null) throw new Error('too many device requests are pending');
-  if (ctx.devices.approve(created.record.id) === null) throw new Error('could not approve the device request');
+  if (ctx.devices.approve(created.record.id, input.via ?? 'main-pc', input.byDevice) === null) throw new Error('could not approve the device request');
   const claimed = ctx.devices.claim(created.secret);
   if (claimed === null) throw new Error('could not claim the device request');
   return { secret: claimed.secret, record: claimed.record };
