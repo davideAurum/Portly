@@ -24,6 +24,7 @@ import {
   healthy,
   jsonResponse,
   pairingRecord,
+  pairingBody,
   pairingRequired,
   refusesCors,
   type Handler,
@@ -39,6 +40,7 @@ import {
   PERMISSION_WAIT_MS,
   PROBE_TIMEOUT_MS,
   RECONNECT_INTERVAL_MS,
+  REVOKE_CONFIRM_MS,
   ServerAwayError,
   ServerModeEndedError,
   createLocalServerController,
@@ -60,6 +62,13 @@ async function flush(): Promise<void> {
 
 async function advance(ms: number): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms);
+}
+
+/** One refusal is not believed: the pairing stays, and only a second refusal after REVOKE_CONFIRM_MS clears it. */
+async function refusedTwice(h: Harness): Promise<void> {
+  expect(h.store.read()?.token).toBe(TOKEN);
+  expect(h.controller.getState().status).not.toBe('revoked');
+  await advance(REVOKE_CONFIRM_MS + 30_000);
 }
 
 async function start(h: Harness): Promise<Harness> {
@@ -316,12 +325,30 @@ describe('outcomes on a browser-backend page', () => {
     const h = harness({ paired: true });
     h.server.pairing = () => pairingRequired();
     await start(h);
+    await refusedTwice(h);
     expect(h.controller.getState()).toMatchObject({ status: 'revoked', paired: false });
     expect(h.store.read()).toBeNull();
     expect(h.reload).not.toHaveBeenCalled();
     // "Pairing removed" stays: nothing is scheduled without a pairing.
+    const calls = h.server.fetch.mock.calls.length;
     await advance(300_000);
-    expect(h.server.fetch).toHaveBeenCalledTimes(2);
+    expect(h.server.fetch).toHaveBeenCalledTimes(calls);
+  });
+
+  it('one refusal is forgiven: the next check is accepted and the pairing stays', async () => {
+    const h = harness({ paired: true });
+    let refuse = true;
+    h.server.pairing = () => (refuse ? pairingRequired() : jsonResponse(pairingBody()));
+    await start(h);
+    expect(h.store.read()?.token).toBe(TOKEN);
+    refuse = false;
+    await advance(REVOKE_CONFIRM_MS + 6_000);
+    expect(h.controller.getState()).toMatchObject({ status: 'connected', paired: true });
+    expect(h.store.read()?.token).toBe(TOKEN);
+    // A later single refusal starts the count again.
+    refuse = true;
+    await advance(CONNECTED_INTERVAL_MS + 1_000);
+    expect(h.store.read()?.token).toBe(TOKEN);
   });
 
   it('any other 401 proves nothing about the pairing', async () => {
@@ -396,6 +423,7 @@ describe('outcomes on a server-backend page', () => {
     const h = harness({ paired: true, backend: 'server' });
     h.server.pairing = () => pairingRequired();
     await start(h);
+    await refusedTwice(h);
     expect(h.controller.getState()).toMatchObject({ status: 'revoked', paired: false });
     expect(h.store.read()).toBeNull();
     expect(toast(h)).toBe('browser:revoked');
@@ -968,6 +996,7 @@ describe('whenServerReady', () => {
     const pending = h.controller.whenServerReady();
     pending.catch(() => {});
     await start(h);
+    await refusedTwice(h);
     await expect(pending).rejects.toBeInstanceOf(ServerModeEndedError);
     expect(h.reload).not.toHaveBeenCalled();
     expect(h.controller.getState().pendingSwitch).toEqual({ target: 'browser', reason: 'revoked' });
@@ -1068,6 +1097,7 @@ describe('what requests report', () => {
     expect(h.store.read()?.token).toBe(TOKEN);
     await flush();
     expect(h.server.calls().slice(calls)).toEqual(['GET /api/health', 'GET /api/pairing']);
+    await refusedTwice(h);
     expect(h.controller.getState()).toMatchObject({ status: 'revoked', paired: false });
     expect(h.store.read()).toBeNull();
     expect(toast(h)).toBe('browser:revoked');
@@ -1583,6 +1613,7 @@ describe('diagnostic events', () => {
     const h = harness({ paired: true, backend: 'server', busy: true });
     h.server.pairing = () => pairingRequired();
     await start(h);
+    await refusedTwice(h);
     expect(find(h, 'pairing revoked by Portly on this PC')).toEqual([expect.objectContaining({ level: 'warn', fields: expect.objectContaining({ httpStatus: 401 }) })]);
     expect(find(h, 'backend switch deferred')).toEqual([expect.objectContaining({ fields: { target: 'browser', reason: 'revoked', kind: 'busy' } })]);
   });

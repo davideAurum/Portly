@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import type { MailAccountSummary, MailMessage } from '@portly/shared';
+import type { MailAccountSummary, MailFolderNode, MailMessage } from '@portly/shared';
 import { applyMailAction, mailSummaryKey, mailSummaryPath } from '../../api/mail.ts';
-import { accountGroups, failedAccounts, folderOf, mergedRows, rowHref, senderLabel, toggleFolder, toggleHidden, totalUnread, visibleSummaries } from './view.ts';
+import {
+  accountGroups,
+  failedAccounts,
+  folderOf,
+  folderTreeRows,
+  mergedRows,
+  pruneCustomFolders,
+  rowHref,
+  senderLabel,
+  toggleCustomFolder,
+  toggleFolder,
+  toggleHidden,
+  totalUnread,
+  visibleSummaries,
+} from './view.ts';
 
 function msg(id: string, accountId: string, date: string, extra: Partial<MailMessage> = {}): MailMessage {
   return {
@@ -151,9 +165,37 @@ describe('folders', () => {
     expect(mailSummaryKey({ ...base, folders: ['sent'] })).toEqual(['mail', 'summary', { maxMessages: 10, unreadOnly: false, accountIds: 'all', folders: 'sent' }]);
   });
 
+  it('puts the owner folders in the request as repeated folder=account:id pairs', () => {
+    const base = { maxMessages: 10, unreadOnly: false, accountIds: 'all' } as const;
+    const path = mailSummaryPath({ ...base, customFolders: { g1: ['Label_2', 'Label_1'], y1: ['Clients/Acme'] } });
+    expect(path).toBe('/api/mail/summary?maxMessages=10&unreadOnly=false&folder=g1%3ALabel_1&folder=g1%3ALabel_2&folder=y1%3AClients%2FAcme');
+    expect(mailSummaryKey({ ...base, customFolders: {} })).toEqual(mailSummaryKey(base));
+  });
+
   it('actions on other folders leave the inbox unread count alone', () => {
     const sent = summary('s', [msg('s1', 's', '2026-09-24T10:00:00Z', { unread: true, folder: 'sent' })], { unread: 4 });
     expect(applyMailAction([sent], { accountId: 's', messageId: 's1', action: 'read' })[0]?.unread).toBe(4);
     expect(applyMailAction([sent], { accountId: 's', messageId: 's1', action: 'trash' })[0]?.unread).toBe(4);
+  });
+});
+
+describe('folder tree rows', () => {
+  const n = (id: string, parentId: string | null, role: MailFolderNode['role'] = null, selectable = true): MailFolderNode => ({ id, name: id, parentId, role, selectable });
+
+  it('shows the owner folders indented, and a system folder only as the way to one inside it', () => {
+    const rows = folderTreeRows([n('INBOX', null, 'inbox'), n('Sent', null, 'sent'), n('INBOX/Bills', 'INBOX'), n('Work', null, null, false), n('Work/Q1', 'Work')]);
+    expect(rows.map((r) => [r.node.id, r.depth, r.pickable])).toEqual([
+      ['INBOX', 0, false],
+      ['INBOX/Bills', 1, true],
+      ['Work', 0, false],
+      ['Work/Q1', 1, true],
+    ]);
+  });
+
+  it('toggles and prunes the ticked folders', () => {
+    expect(toggleCustomFolder(['a'], 'b', true)).toEqual(['a', 'b']);
+    expect(toggleCustomFolder(['a', 'b'], 'a', false)).toEqual(['b']);
+    expect(pruneCustomFolders({ g1: ['a', 'gone'], y1: ['z'] }, 'g1', [n('a', null)])).toEqual({ g1: ['a'], y1: ['z'] });
+    expect(pruneCustomFolders({ g1: ['gone'] }, 'g1', [])).toEqual({});
   });
 });

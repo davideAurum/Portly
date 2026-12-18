@@ -28,12 +28,14 @@
  *   server does not know.
  * - `GET /api/devices` [paired] → `DevicesResponse` (the remote origin, whether Tailscale sign-in
  *   is on, the connected devices with `current` for the caller's own, the requests waiting).
- * - `POST /api/devices/requests/:id/approve` [same-pc] → `{approved: true}` (the trust starts on
- *   this PC; 404 unless pending and unexpired). The device is made when the other PC polls.
- * - `POST /api/devices/requests/:id/deny` [same-pc] → 204 (404 unless pending).
+ * - `POST /api/devices/requests/:id/approve` [approver] → `{approved: true}` (404 unless pending and
+ *   unexpired). The main PC's own page, or a connected full device on its own page (a headless main
+ *   PC needs no one at its desktop); the new device records which PC approved it (`approvedBy`) and
+ *   Settings > Devices shows that. The device is made when the other PC polls.
+ * - `POST /api/devices/requests/:id/deny` [approver] → 204 (404 unless pending).
  * - `DELETE /api/devices/:id` [same-pc] → 204 (the device's cookie stops working at once), or 404.
- *   Other PCs are approved and managed from this PC (its own page or the paired Pages site), never
- *   from another PC; a device may only disconnect itself (`DELETE /api/device`).
+ *   Removing devices stays on this PC (its own page or the paired Pages site), never another PC; a
+ *   device may only disconnect itself (`DELETE /api/device`).
  * - `GET /api/device` [paired] → `DeviceStatusResponse` for the device the gate verified (a request
  *   the gate attributed to no device, such as a local one with a stray cookie → 409 `not_configured`).
  * - `DELETE /api/device` [any-device] → 204: the presenting device, of either scope, disconnects
@@ -71,7 +73,7 @@ import {
 import type { AppContext, AppEnv } from '../../context.ts';
 import { msToIso, msToIsoStrict } from '../../db/helpers.ts';
 import { HttpError } from '../../lib/errors.ts';
-import { anyDevice, enrollment, paired, samePc } from '../../lib/routes.ts';
+import { anyDevice, approver, enrollment, paired, samePc } from '../../lib/routes.ts';
 import { userAgentSummary } from '../../lib/user-agent.ts';
 import { parseBody } from '../../lib/validate.ts';
 import { clearCookieHeader, cookieHeader, readCookie } from '../../security/cookies.ts';
@@ -110,12 +112,13 @@ export function register(app: Hono<AppEnv>, ctx: AppContext): void {
 
   const self = (record: DeviceRecord): DeviceSelf => ({ id: record.id, label: record.label, createdAt: msToIsoStrict(record.createdAt) });
 
-  const summary = (record: DeviceRecord, currentId: string | undefined): DeviceSummary => ({
+  const summary = (record: DeviceRecord, currentId: string | undefined, labels: ReadonlyMap<string, string> = new Map()): DeviceSummary => ({
     id: record.id,
     label: record.label,
     browser: record.browser,
     scope: record.scope,
     approvedVia: record.approvedVia,
+    approvedBy: record.approvedBy === null ? null : (labels.get(record.approvedBy) ?? 'another PC'),
     createdAt: msToIsoStrict(record.createdAt),
     lastUsedAt: msToIso(record.lastUsedAt),
     current: record.id === currentId,
@@ -226,25 +229,29 @@ export function register(app: Hono<AppEnv>, ctx: AppContext): void {
   // ---- managing devices (approving stays on this PC) --------------------------
 
   app.get('/api/devices', paired(), (c) => {
+    const all = devices.list();
+    const labels = new Map(all.map((d) => [d.id, d.label] as const));
     const body: DevicesResponse = {
       remoteOrigin: config.remoteOrigin,
       tailscaleSignIn: config.remoteLogin !== null,
-      devices: devices.list().map((d) => summary(d, c.get('deviceId'))),
+      devices: all.map((d) => summary(d, c.get('deviceId'), labels)),
       requests: devices.listRequests().map(requestSummary),
     };
     return c.json(body);
   });
 
-  app.post('/api/devices/requests/:id/approve', samePc(), (c) => {
+  app.post('/api/devices/requests/:id/approve', approver(), (c) => {
     const id = c.req.param('id');
-    const request = devices.approve(id);
+    // A connected device approving (the gate verified its cookie) is recorded; the main PC's page has none.
+    const byDevice = c.get('deviceId');
+    const request = devices.approve(id, 'main-pc', byDevice);
     if (request === null) throw new HttpError(404, 'not_found', 'No request waiting with that id');
-    log.info('device request approved', { deviceRequestId: request.id, by: 'main-pc' });
+    log.info('device request approved', byDevice === undefined ? { deviceRequestId: request.id, by: 'main-pc' } : { deviceRequestId: request.id, by: 'device', approverDeviceId: byDevice });
     const body: DeviceApproveResponse = { approved: true };
     return c.json(body);
   });
 
-  app.post('/api/devices/requests/:id/deny', samePc(), (c) => {
+  app.post('/api/devices/requests/:id/deny', approver(), (c) => {
     const id = c.req.param('id');
     if (!devices.deny(id)) throw new HttpError(404, 'not_found', 'No request waiting with that id');
     log.info('device request denied', { deviceRequestId: id });

@@ -416,7 +416,8 @@ export const UNREAD_SCAN_WINDOW = 1000;
 export const IMAP_FETCH_QUERY: ImapFetchQuery = Object.freeze({ uid: true, flags: true, envelope: true, internalDate: true });
 
 export type ImapJob =
-  | { op: 'list'; maxMessages: number; unreadOnly: boolean; folder?: MailFolder; folders: ImapFolders | null }
+  | { op: 'list'; maxMessages: number; unreadOnly: boolean; folder?: MailFolder; mailboxPath?: string; folders: ImapFolders | null }
+  | { op: 'folders' }
   | { op: 'act'; ref: ImapMessageRef; action: MailAction; folders: ImapFolders | null }
   | { op: 'probe' };
 
@@ -432,6 +433,52 @@ export interface ImapListOutput {
   movable: boolean;
 }
 
+/** One mailbox of the account, as the folder tree needs it. */
+export interface ImapFolderEntry {
+  path: string;
+  name: string;
+  parentPath: string | null;
+  /** False for a mailbox that only holds others (\Noselect, \NonExistent). */
+  selectable: boolean;
+  role: MailFolder | null;
+}
+
+export interface ImapFoldersOutput {
+  op: 'folders';
+  entries: ImapFolderEntry[];
+}
+
+export const IMAP_MAX_FOLDERS = 300;
+const IMAP_PATH_MAX = 512;
+
+/** The mailboxes of a LIST answer for the folder tree; paths with control characters or absurd length never leave the worker. */
+export function folderEntriesOf(list: readonly ImapListEntry[]): ImapFolderEntry[] {
+  const resolved = resolveFolders(list);
+  const roleOf = (path: string): MailFolder | null => {
+    if (path.toUpperCase() === 'INBOX') return 'inbox';
+    if (path === resolved.sent) return 'sent';
+    if (path === resolved.drafts) return 'drafts';
+    if (path === resolved.junk) return 'spam';
+    if (path === resolved.trash) return 'trash';
+    return null;
+  };
+  const clean = (value: string): boolean => value.length > 0 && value.length <= IMAP_PATH_MAX && !/[\u0000-\u001f\u007f]/.test(value);
+  const entries: ImapFolderEntry[] = [];
+  for (const e of list) {
+    if (entries.length >= IMAP_MAX_FOLDERS) break;
+    if (!clean(e.path) || !clean(e.name)) continue;
+    const parent = e.parentPath !== undefined && e.parentPath !== '' && clean(e.parentPath) ? e.parentPath : null;
+    entries.push({
+      path: e.path,
+      name: e.name,
+      parentPath: parent,
+      selectable: !e.flags.has('\\Noselect') && !e.flags.has('\\NonExistent'),
+      role: roleOf(e.path),
+    });
+  }
+  return entries;
+}
+
 export interface ImapActOutput {
   op: 'act';
   /** Resolved special-use folders when the action needed them. */
@@ -442,7 +489,7 @@ export interface ImapProbeOutput {
   op: 'probe';
 }
 
-export type ImapJobOutput = ImapListOutput | ImapActOutput | ImapProbeOutput;
+export type ImapJobOutput = ImapListOutput | ImapActOutput | ImapProbeOutput | ImapFoldersOutput;
 
 /** Only the fields the mapper reads, so a worker never ships whole envelopes back. */
 function trimFetched(f: ImapFetched): ImapFetched {
@@ -482,7 +529,7 @@ async function resolveFoldersOf(client: ImapClientLike, cached: ImapFolders | nu
 
 async function listJob(client: ImapClientLike, job: Extract<ImapJob, { op: 'list' }>, report: ImapProgress): Promise<ImapListOutput> {
   const folders = await resolveFoldersOf(client, job.folders, report);
-  const path = folderPath(folders, job.folder ?? 'inbox');
+  const path = job.mailboxPath ?? folderPath(folders, job.folder ?? 'inbox');
   if (path === null) {
     return { op: 'list', folders, unseen: null, mailbox: null, fetched: [], movable: clientMoveStrategy(client) !== null };
   }
@@ -594,6 +641,9 @@ export async function runImapJob(client: ImapClientLike, job: ImapJob, report: I
       return listJob(client, job, report);
     case 'act':
       return actJob(client, job, report);
+    case 'folders':
+      report('list');
+      return { op: 'folders', entries: folderEntriesOf(await client.list()) };
     case 'probe':
       report('status');
       await client.status('INBOX', { unseen: true });

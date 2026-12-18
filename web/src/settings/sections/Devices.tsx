@@ -5,13 +5,14 @@
  * - *Other PCs*: the address they use (`PORTLY_REMOTE_ORIGIN`) and the port the proxy must point
  *   at, or how to set them up;
  * - *Waiting for approval*: each request with the name the other PC gave itself, its browser, the
- *   code to compare with that PC's screen, and **Approve** / **Deny**. Approving happens only on
- *   the main PC (Portly's own page or the paired Pages site): a connected PC sees the list without
- *   the buttons and a line saying where to approve;
+ *   code to compare with that PC's screen, and **Approve** / **Deny**. Approving works on the main
+ *   PC (Portly's own page or the paired Pages site) and on a connected PC's own Portly page (the main
+ *   PC may be headless; the new device then shows "Approved from <PC>"); the Pages site on another
+ *   PC sees the list without the buttons and a line saying where to approve;
  * - *Connected PCs*: each device with its browser, when it connected and was last used, a "This
  *   PC" badge for the page's own device, "Signed in with Tailscale" for one that needed no approval
  *   (`PORTLY_REMOTE_LOGIN`; the Other PCs card then says Tailscale sign-in is on), and **Remove**, which stops its cookie at once. Other PCs
- *   are managed from the main PC (its own page or the paired Pages site): on another PC only
+ *   are removed from the main PC (its own page or the paired Pages site): on another PC only
  *   **Disconnect this PC** is offered, which removes that PC's own device.
  * - *Connected phones*, once there is one: `reporter` devices, which can report what is playing and
  *   nothing else (docs/design/phone-now-playing.md). Their requests say so before they are approved.
@@ -37,6 +38,7 @@ import { RelativeTime } from '../../ui/RelativeTime.tsx';
 import { FactList, SettingsCard } from '../../ui/Section.tsx';
 import { SkeletonList } from '../../ui/Skeleton.tsx';
 import { toast } from '../../ui/toast.ts';
+import { daysUntilIdleExpiry, expiryText } from './deviceExpiry.ts';
 import pairStyles from '../../app/PairPage.module.css';
 import styles from '../../styles/settings.module.css';
 
@@ -113,8 +115,10 @@ export default function DevicesSettings() {
 
 function DevicesOnServer() {
   const caps = getCapabilities();
-  // Approving is a decision for the main PC (its own page or the paired Pages site), never another PC.
-  const canDecide = !caps.remoteClient;
+  // The main PC and a connected PC on Portly's own page may approve (a headless main PC has no desktop to do it
+  // on); the Pages site on another PC may not (the server refuses it).
+  const canDecide = !caps.remoteClient || !caps.pagesBuild;
+  const fromOtherPc = caps.remoteClient;
   const devices = useDevices({ poll: true });
   const data = devices.data;
 
@@ -162,8 +166,10 @@ function DevicesOnServer() {
         title="Waiting for approval"
         description={
           canDecide
-            ? 'Approve a request only when the code here matches the one on that device’s screen.'
-            : 'Requests are approved on the main PC.'
+            ? fromOtherPc
+              ? 'Approve a request only when the code here matches the one on that device’s screen. The main PC records that this PC approved it.'
+              : 'Approve a request only when the code here matches the one on that device’s screen.'
+            : 'Requests are approved on the main PC, or on a PC that is already connected.'
         }
       >
         {data.requests.length === 0 ? (
@@ -171,13 +177,13 @@ function DevicesOnServer() {
         ) : (
           <ul className={styles.list} aria-label="Requests waiting for approval">
             {data.requests.map((request) => (
-              <RequestRow key={request.id} request={request} canDecide={canDecide} />
+              <RequestRow key={request.id} request={request} canDecide={canDecide} fromOtherPc={fromOtherPc} />
             ))}
           </ul>
         )}
         {!canDecide && data.requests.length > 0 ? (
           <Banner tone="info" title="Approve on the main PC">
-            Open Portly on the main PC (Settings → Devices) to approve or deny these requests.
+            Open Portly on the main PC, or on a PC that is already connected (Settings → Devices), to approve or deny these requests.
           </Banner>
         ) : null}
       </SettingsCard>
@@ -219,7 +225,7 @@ function DevicesOnServer() {
   );
 }
 
-function RequestRow({ request, canDecide }: { request: DeviceRequestSummary; canDecide: boolean }) {
+function RequestRow({ request, canDecide, fromOtherPc }: { request: DeviceRequestSummary; canDecide: boolean; fromOtherPc: boolean }) {
   const approve = useApproveDevice();
   const deny = useDenyDevice();
   const busy = approve.isPending || deny.isPending;
@@ -262,7 +268,7 @@ function RequestRow({ request, canDecide }: { request: DeviceRequestSummary; can
             icon={Check}
             loading={approve.isPending}
             disabled={busy}
-            onClick={() => void approve.mutateAsync(request.id).then(() => toast.success(`${request.label} was approved. It connects by itself.`), () => undefined)}
+            onClick={() => void approve.mutateAsync(request.id).then(() => toast.success(`${request.label} was approved${fromOtherPc ? ' from this PC' : ''}. It connects by itself.`), () => undefined)}
             aria-label={`Approve ${request.label}`}
           >
             Approve
@@ -283,6 +289,7 @@ function DeviceRow({ device }: { device: DeviceSummary }) {
   const label = remote ? 'Disconnect this PC' : `Remove ${device.label}`;
   const reporter = device.scope === 'reporter';
   const Icon = reporter ? Smartphone : Laptop;
+  const expiresInDays = daysUntilIdleExpiry(device, Date.now());
   let meta: ReactNode;
   if (device.lastUsedAt === null) meta = 'never used';
   else
@@ -300,6 +307,12 @@ function DeviceRow({ device }: { device: DeviceSummary }) {
           <Badge tone="neutral">{reporter ? REPORTER_BADGE : device.browser}</Badge>
           {device.current ? <Badge tone="success">This PC</Badge> : null}
           {device.approvedVia === 'tailscale' ? <Badge tone="accent">{TAILSCALE_BADGE}</Badge> : null}
+          {expiresInDays !== null ? (
+            <Badge tone="warning" title="A device that is not used for 30 days is disconnected. Open Portly on it to keep it.">
+              {expiryText(expiresInDays)}
+            </Badge>
+          ) : null}
+          {device.approvedBy !== null ? <Badge tone="accent">Approved from {device.approvedBy}</Badge> : null}
         </div>
         <span className={styles.itemMeta}>
           Connected <RelativeTime date={device.createdAt} />

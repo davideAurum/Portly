@@ -247,9 +247,9 @@ describe('app: modules', () => {
     for (const [route, access] of Object.entries(ROUTE_ACCESS)) {
       const [method = '', pattern = ''] = route.split(' ');
       const meta = routes.match(method, pattern.replace(/:[A-Za-z]+/g, 'sample-id'));
-      expect(deviceMayCall(meta, 'full'), route).toBe(['paired', 'enrollment', 'own-page', 'any-device'].includes(access));
+      expect(deviceMayCall(meta, 'full'), route).toBe(['paired', 'approver', 'enrollment', 'own-page', 'any-device'].includes(access));
       expect(pagesDeviceMayCall(meta, 'full'), route).toBe(['paired', 'enrollment', 'any-device'].includes(access));
-      expect(pagesMayCall(meta), route).toBe(['paired', 'same-pc', 'any-device'].includes(access));
+      expect(pagesMayCall(meta), route).toBe(['paired', 'same-pc', 'approver', 'any-device'].includes(access));
       expect(pagesDeviceMayCall(meta, 'reporter'), route).toBe(false);
     }
   });
@@ -323,7 +323,7 @@ describe('app: modules', () => {
  * the OAuth callback are exempt routes (no token, no pairing, no cookie); they are listed as local
  * because they are not declared with an access tag.
  */
-const ROUTE_ACCESS: Readonly<Record<string, 'paired' | 'same-pc' | 'enrollment' | 'own-page' | 'reporter' | 'any-device' | 'local'>> = {
+const ROUTE_ACCESS: Readonly<Record<string, 'paired' | 'same-pc' | 'approver' | 'enrollment' | 'own-page' | 'reporter' | 'any-device' | 'local'>> = {
   // core
   'GET /api/health': 'local',
   'GET /api/about': 'paired',
@@ -408,6 +408,7 @@ const ROUTE_ACCESS: Readonly<Record<string, 'paired' | 'same-pc' | 'enrollment' 
   'POST /api/calendar/sync': 'paired',
   // mail
   'GET /api/mail/summary': 'paired',
+  'GET /api/mail/:accountId/folders': 'paired',
   'POST /api/mail/:accountId/messages/:id/read': 'paired',
   'POST /api/mail/:accountId/messages/:id/archive': 'paired',
   'POST /api/mail/:accountId/messages/:id/trash': 'paired',
@@ -439,8 +440,8 @@ const ROUTE_ACCESS: Readonly<Record<string, 'paired' | 'same-pc' | 'enrollment' 
   'GET /api/devices/requests/current': 'enrollment',
   'GET /api/devices/requests/suggestion': 'enrollment',
   'GET /api/devices': 'paired',
-  'POST /api/devices/requests/:id/approve': 'same-pc',
-  'POST /api/devices/requests/:id/deny': 'same-pc',
+  'POST /api/devices/requests/:id/approve': 'approver',
+  'POST /api/devices/requests/:id/deny': 'approver',
   'DELETE /api/devices/:id': 'same-pc',
   'GET /api/device': 'paired',
   'DELETE /api/device': 'any-device',

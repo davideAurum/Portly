@@ -27,6 +27,7 @@ import {
   type ItemError,
   type MailAccountSummary,
   type MailFolder,
+  type MailFolderNode,
   type MailMessage,
 } from '@portly/shared';
 import type { AppContext } from '../../context.ts';
@@ -71,9 +72,20 @@ export interface SummaryQuery {
   accountIds?: readonly string[] | undefined;
   /** Folders to list per account (merged newest first); the inbox when omitted. */
   folders?: readonly MailFolder[] | undefined;
+  /** The owner's own folders to list too, by account id (ids from `folders()`; unknown ones are ignored). */
+  customFolders?: Readonly<Record<string, readonly string[]>> | undefined;
+}
+
+export const FOLDER_TREE_TTL_MS = 5 * 60_000;
+export const MAX_CUSTOM_FOLDERS = 20;
+
+export function folderTreeKey(accountId: string): string {
+  return `mail:folder-tree:${accountId}:`;
 }
 
 export interface MailService {
+  /** The account's folder tree (cached 5 min); 404 when the account has no mail, 501-like `not_supported` when its provider has no folders. */
+  folders(accountId: string): Promise<MailFolderNode[]>;
   /** One `MailAccountSummary` per mail account; `canTrash` is always set (§4.10). */
   summary(query: SummaryQuery): Promise<MailAccountSummary[]>;
   act(accountId: string, messageId: string, action: MailAction): Promise<void>;
@@ -90,8 +102,9 @@ export function listKeyPrefix(accountId: string): string {
  * so a listing that was already in flight (and read the mailbox before an action) can neither be
  * joined by a later request nor be served after it lands — it is stored under a dead key.
  */
-export function listKey(accountId: string, generation: number, maxMessages: number, unreadOnly: boolean, folder: MailFolder = 'inbox'): string {
-  return `${listKeyPrefix(accountId)}${generation}:${maxMessages}:${unreadOnly ? 'unread' : 'all'}:${folder}`;
+export function listKey(accountId: string, generation: number, maxMessages: number, unreadOnly: boolean, folder: MailFolder = 'inbox', folderId?: string): string {
+  const where = folderId === undefined ? folder : `id:${folderId}`;
+  return `${listKeyPrefix(accountId)}${generation}:${maxMessages}:${unreadOnly ? 'unread' : 'all'}:${where}`;
 }
 
 export function allowKey(accountId: string): string {
@@ -287,6 +300,7 @@ export function createMailService(ctx: MailServiceContext, options: MailServiceO
       memo.delPrefix(allowKey(accountId));
       memo.delPrefix(foldersKey(accountId));
     }
+    if (opts.all) memo.delPrefix(folderTreeKey(accountId));
   };
 
   // Account removed or its settings changed: cached lists (and, on delete, everything) go; so does
@@ -318,12 +332,19 @@ export function createMailService(ctx: MailServiceContext, options: MailServiceO
   };
 
   /** Lists `account` from its provider (a memo miss) and records the outcome as `mail:<accountId>`. */
-  const freshListing = async (account: Account, provider: MailProvider, query: SummaryQuery, folder: MailFolder): Promise<ProviderListing> => {
+  const freshListing = async (account: Account, provider: MailProvider, query: SummaryQuery, folder: MailFolder, folderId?: string): Promise<ProviderListing> => {
     const tracker = createStageTracker();
     const started = now();
     try {
       const fresh = await withTimeout(
-        (signal) => provider.list(account, { maxMessages: query.maxMessages, unreadOnly: query.unreadOnly, folder, signal, onStage: tracker.report }),
+        (signal) => provider.list(account, {
+            maxMessages: query.maxMessages,
+            unreadOnly: query.unreadOnly,
+            folder,
+            ...(folderId === undefined ? {} : { folderId }),
+            signal,
+            onStage: tracker.report,
+          }),
         { ms: accountTimeoutMs, accountId: account.id, what: PROVIDER_NAMES[account.kind], op: 'list', tracker, log },
       );
       const listing = { ...fresh, messages: [...fresh.messages].sort(byDateDesc).slice(0, query.maxMessages) };
@@ -337,6 +358,32 @@ export function createMailService(ctx: MailServiceContext, options: MailServiceO
       recordListing(account, failureOutcome(err, account, stage, ms));
       throw err;
     }
+  };
+
+  // --- folder tree -----------------------------------------------------------
+
+  const folderTree = (account: Account, provider: MailProvider): Promise<MailFolderNode[]> => {
+    const list = provider.folders;
+    if (list === undefined) throw new HttpError(422, 'validation_failed', { message: 'This account has no folders to show', accountId: account.id });
+    return memo.getOrSet<MailFolderNode[]>(folderTreeKey(account.id), FOLDER_TREE_TTL_MS, async () => {
+      const tracker = createStageTracker();
+      const started = now();
+      try {
+        const tree = await withTimeout((signal) => list.call(provider, account, signal, tracker.report), {
+          ms: accountTimeoutMs,
+          accountId: account.id,
+          what: PROVIDER_NAMES[account.kind],
+          op: 'folders',
+          tracker,
+          log,
+        });
+        log.debug('mail folders listed', { kind: account.kind, count: tree.length, ms: now() - started });
+        return tree;
+      } catch (err) {
+        log.debug('mail folders failed', { ...errorFields(err, { stack: !(err instanceof HttpError) }), kind: account.kind, stage: failedStage(err) ?? tracker.stage });
+        throw err;
+      }
+    });
   };
 
   // --- summary ----------------------------------------------------------------
@@ -363,22 +410,48 @@ export function createMailService(ctx: MailServiceContext, options: MailServiceO
       // The memo's single-flight body runs in the first caller's context; the key is per account,
       // so that context already names this account.
       const folders = uniqueFolders(query.folders);
-      const settled = await Promise.allSettled(
-        folders.map((folder) =>
-          memo.getOrSet<ProviderListing>(
-            listKey(account.id, generation(account.id), query.maxMessages, query.unreadOnly, folder),
-            LIST_TTL_MS,
-            () => freshListing(account, provider, query, folder),
-          ),
+      // The owner's own folders: only ids that are in the account's folder tree, at most 20.
+      const wantedCustom = [...new Set(query.customFolders?.[account.id] ?? [])].slice(0, MAX_CUSTOM_FOLDERS);
+      let customNodes: MailFolderNode[] = [];
+      if (wantedCustom.length > 0 && provider.folders !== undefined) {
+        try {
+          const tree = await folderTree(account, provider);
+          const byId = new Map(tree.map((n) => [n.id, n] as const));
+          customNodes = wantedCustom.flatMap((id) => {
+            const node = byId.get(id);
+            return node !== undefined && node.selectable ? [node] : [];
+          });
+        } catch {
+          // The tree failing only leaves the custom folders out; the inbox decides the account's state.
+          customNodes = [];
+        }
+      }
+      const systemSettled = folders.map((folder) =>
+        memo.getOrSet<ProviderListing>(
+          listKey(account.id, generation(account.id), query.maxMessages, query.unreadOnly, folder),
+          LIST_TTL_MS,
+          () => freshListing(account, provider, query, folder),
         ),
       );
+      const customSettled = customNodes.map((node) =>
+        memo
+          .getOrSet<ProviderListing>(
+            listKey(account.id, generation(account.id), query.maxMessages, query.unreadOnly, 'inbox', node.id),
+            LIST_TTL_MS,
+            () => freshListing(account, provider, query, 'inbox', node.id),
+          )
+          .then((listing) => ({ ...listing, messages: listing.messages.map((m) => ({ ...m, folderId: node.id, folderName: node.name })) })),
+      );
+      const settledAll = await Promise.allSettled([...systemSettled, ...customSettled]);
+      const settled = settledAll.slice(0, folders.length);
+      const customListings = settledAll.slice(folders.length).flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
       // The inbox failing is the account's failure; another folder failing alone just stays empty.
       const failure = settled.find((r, i) => r.status === 'rejected' && (folders[i] === 'inbox' || settled.every((o) => o.status === 'rejected')));
       if (failure?.status === 'rejected') throw failure.reason;
       const listings = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
       const first = listings[0] as ProviderListing;
       const inbox = folders.indexOf('inbox');
-      const messages = listings.flatMap((l) => l.messages).sort(byDateDesc);
+      const messages = [...listings, ...customListings].flatMap((l) => l.messages).sort(byDateDesc);
       remember(
         account.id,
         messages.map((m) => m.id),
@@ -397,6 +470,13 @@ export function createMailService(ctx: MailServiceContext, options: MailServiceO
   };
 
   return {
+    async folders(accountId) {
+      const account = accounts.get(accountId);
+      const provider = account ? providers[account.kind] : undefined;
+      if (!account || !provider || !hasMail(account)) throw new HttpError(404, 'not_found', 'Mail account not found');
+      return withLogContext({ area: 'mail', accountId }, () => folderTree(account, provider));
+    },
+
     async summary(query) {
       const maxMessages = clampMaxMessages(query.maxMessages);
       const mailAccounts = accounts.list({ capability: 'mail' }).filter((a) => hasMail(a) && providers[a.kind] !== undefined);

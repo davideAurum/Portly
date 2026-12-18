@@ -3,14 +3,17 @@
  * maxResults=N)` + `messages.get(format=metadata, metadataHeaders=[From,Subject,Date])` with at
  * most 5 requests in flight. Actions use `messages.modify` (UNREAD / INBOX labels) and
  * `messages.trash` only — never `delete`/`batchDelete` (§4.10). Outbound purposes: `gmail.labels`,
- * `gmail.list`, `gmail.get`, `gmail.modify`, `gmail.trash`.
+ * `gmail.list`, `gmail.get`, `gmail.modify`, `gmail.trash`. The owner's own labels (`users.labels.list`,
+ * purpose `gmail.labels`) are the account's custom folders: a label named `Work/Projects` sits in the
+ * label `Work`; listing one is `messages.list(labelIds=<its id>)`.
  */
 import { z } from 'zod';
-import type { Account, MailFolder, MailMessage } from '@portly/shared';
+import type { Account, MailFolder, MailFolderNode, MailMessage } from '@portly/shared';
 import { HttpError } from '../../../lib/errors.ts';
 import { cleanSubject, decodeSnippet, parseFromHeader, toIsoDate } from '../text.ts';
 import { gmailMessageUrl } from '../weburl.ts';
 import { mapLimit, restCall, type RestDeps } from './http.ts';
+import { orderFolders } from './folders.ts';
 import type { MailAction, MailProvider } from './types.ts';
 
 export const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -21,6 +24,10 @@ const NAME = 'Gmail';
 export const GMAIL_ID = /^[A-Za-z0-9_-]{1,256}$/;
 
 const LabelSchema = z.looseObject({ messagesUnread: z.number().int().nonnegative().optional() });
+
+const LabelListSchema = z.looseObject({
+  labels: z.array(z.looseObject({ id: z.string(), name: z.string(), type: z.string().optional() })).optional(),
+});
 
 const ListSchema = z.looseObject({
   messages: z.array(z.looseObject({ id: z.string(), threadId: z.string().optional() })).optional(),
@@ -69,8 +76,36 @@ export const GMAIL_FOLDER_LABELS: Readonly<Record<MailFolder, string>> = Object.
   trash: 'TRASH',
 });
 
-export function gmailListUrl(maxMessages: number, unreadOnly: boolean, folder: MailFolder = 'inbox'): string {
-  const params = new URLSearchParams({ labelIds: GMAIL_FOLDER_LABELS[folder], maxResults: String(maxMessages) });
+export const GMAIL_MAX_FOLDERS = 300;
+
+/** The label's own name: the last part of `Work/Projects`. */
+function lastPart(name: string): string {
+  const i = name.lastIndexOf('/');
+  return i < 0 ? name : name.slice(i + 1) || name;
+}
+
+/**
+ * Maps `labels.list` to folders: the owner's labels (nested by their `/` names, a label whose parent
+ * label does not exist sits at the top under its full name) and the five system labels, parents
+ * before children. Gmail's other system labels (categories, Starred, Important …) are not folders.
+ */
+export function mapGmailLabels(raw: unknown): MailFolderNode[] {
+  const labels = LabelListSchema.safeParse(raw).data?.labels ?? [];
+  const roleOf = new Map<string, MailFolder>(Object.entries(GMAIL_FOLDER_LABELS).map(([role, id]) => [id, role as MailFolder]));
+  const usable = labels.filter((l) => GMAIL_ID.test(l.id) && (l.type === 'user' || roleOf.has(l.id)));
+  const idByName = new Map(usable.filter((l) => l.type === 'user').map((l) => [l.name, l.id] as const));
+  const nodes = usable.map<MailFolderNode>((l) => {
+    const role = roleOf.get(l.id) ?? null;
+    const parentName = l.type === 'user' && l.name.includes('/') ? l.name.slice(0, l.name.lastIndexOf('/')) : null;
+    const parentId = parentName === null ? null : (idByName.get(parentName) ?? null);
+    const name = role !== null ? l.name : parentId === null ? l.name : lastPart(l.name);
+    return { id: l.id, name, parentId, role, selectable: true };
+  });
+  return orderFolders(nodes).slice(0, GMAIL_MAX_FOLDERS);
+}
+
+export function gmailListUrl(maxMessages: number, unreadOnly: boolean, folder: MailFolder = 'inbox', labelId?: string): string {
+  const params = new URLSearchParams({ labelIds: labelId ?? GMAIL_FOLDER_LABELS[folder], maxResults: String(maxMessages) });
   if (unreadOnly) params.append('labelIds', 'UNREAD');
   // Gmail leaves spam and trash out of a listing unless asked.
   if (folder === 'spam' || folder === 'trash') params.set('includeSpamTrash', 'true');
@@ -87,12 +122,18 @@ export function createGmailProvider(deps: RestDeps & { now?: () => number }): Ma
   const now = deps.now ?? Date.now;
 
   return {
-    async list(account, { maxMessages, unreadOnly, folder = 'inbox', signal, onStage }) {
+    async folders(account, signal, onStage) {
+      const data = await restCall(deps, NAME, account.id, `${GMAIL_API}/labels`, { kind: 'list', purpose: 'gmail.labels', signal, onStage });
+      return mapGmailLabels(data);
+    },
+
+    async list(account, { maxMessages, unreadOnly, folder = 'inbox', folderId, signal, onStage }) {
+      if (folderId !== undefined && !GMAIL_ID.test(folderId)) return { unread: 0, messages: [], canArchive: true };
       const get = (url: string, purpose: string) => restCall(deps, NAME, account.id, url, { kind: 'list', purpose, signal, onStage });
       // Only the inbox's unread count is shown, so the other folders skip the label request.
       const [labelData, listData] = await Promise.all([
-        folder === 'inbox' ? get(`${GMAIL_API}/labels/INBOX`, 'gmail.labels') : Promise.resolve(null),
-        get(gmailListUrl(maxMessages, unreadOnly, folder), 'gmail.list'),
+        folder === 'inbox' && folderId === undefined ? get(`${GMAIL_API}/labels/INBOX`, 'gmail.labels') : Promise.resolve(null),
+        get(gmailListUrl(maxMessages, unreadOnly, folder, folderId), 'gmail.list'),
       ]);
 
       const refs = (ListSchema.safeParse(listData).data?.messages ?? [])
@@ -112,7 +153,7 @@ export function createGmailProvider(deps: RestDeps & { now?: () => number }): Ma
       const messages = resources
         .map((r) => (r === null ? null : mapGmailMessage(r, account, now)))
         .filter((m): m is MailMessage => m !== null)
-        .map((m) => (folder === 'inbox' ? m : { ...m, folder }));
+        .map((m) => (folderId !== undefined || folder === 'inbox' ? m : { ...m, folder }));
 
       const counted = LabelSchema.safeParse(labelData).data?.messagesUnread;
       return {

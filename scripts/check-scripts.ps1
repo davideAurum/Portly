@@ -1337,6 +1337,26 @@ try {
     $closed = Test-PtHealth -Port $freePort
     Assert-That -Name 'Test-PtHealth reports a closed port at once' -Condition (
         -not $closed.Ok -and $closed.Error -eq "nothing is listening on port $freePort" -and $watch.ElapsedMilliseconds -lt 1500) -Detail "$($closed.Error) ($($watch.ElapsedMilliseconds) ms)"
+    # portly devices against the fixture's device routes (X-Portly, JSON Content-Type, the codes).
+    Assert-That -Name 'ConvertTo-PtDeviceCode reads a typed code as letters and digits' -Condition (
+        (ConvertTo-PtDeviceCode -Text ' k7q-4mp ') -eq 'K7Q4MP' -and (ConvertTo-PtDeviceCode -Text '') -eq '')
+    $devicesList = @(Invoke-PtDevices -Options @('--port', "$($ports.devices)") *>&1 | ForEach-Object { "$_" })
+    Assert-That -Name 'portly devices lists the waiting request with its code and the connected device' -Condition (
+        ($devicesList -join "`n") -match 'K7Q-4MP' -and ($devicesList -join "`n") -match 'Fixture desktop' -and ($devicesList -join "`n") -match 'Fixture laptop') -Detail ($devicesList -join "`n")
+    $devicesApprove = @(Invoke-PtDevices -Options @('approve', 'k7q4mp', '--port', "$($ports.devices)") *>&1 | ForEach-Object { "$_" })
+    Assert-That -Name 'portly devices approve takes the code in any case, with or without the dash' -Condition (
+        ($devicesApprove -join "`n") -match 'Approved Fixture desktop') -Detail ($devicesApprove -join "`n")
+    Assert-That -Name 'portly devices deny works the same way' -Condition (
+        (@(Invoke-PtDevices -Options @('deny', 'K7Q-4MP', '--port', "$($ports.devices)") *>&1 | ForEach-Object { "$_" }) -join "`n") -match 'Denied Fixture desktop')
+    $devicesWrong = @(Invoke-PtDevices -Options @('approve', 'ZZZ-999', '--port', "$($ports.devices)") *>&1 | ForEach-Object { "$_" })
+    Assert-That -Name 'portly devices approve with an unknown code fails and names the waiting ones' -Condition (
+        ($devicesWrong -join "`n") -match "No waiting request has the code 'ZZZ999'" -and ($devicesWrong -join "`n") -match 'K7Q-4MP') -Detail ($devicesWrong -join "`n")
+    $devicesNoCode = @(Invoke-PtDevices -Options @('approve') *>&1 | ForEach-Object { "$_" })
+    Assert-That -Name 'portly devices approve without a code is refused' -Condition (($devicesNoCode -join "`n") -match 'Give the code')
+    $devicesBadOption = @(Invoke-PtDevices -Options @('--nope') *>&1 | ForEach-Object { "$_" })
+    Assert-That -Name 'portly devices refuses an unknown option' -Condition (($devicesBadOption -join "`n") -match "Unknown option '--nope'")
+    $devicesDown = @(Invoke-PtDevices -Options @('--port', "$freePort") *>&1 | ForEach-Object { "$_" })
+    Assert-That -Name 'portly devices says so when Portly does not answer' -Condition (($devicesDown -join "`n") -match 'does not answer on port')
     Assert-That -Name 'Format-PtPortOwners names the listening process' -Condition (
         (Format-PtPortOwners $notJson.Listeners) -eq "node (PID $($fixture.Id))") -Detail (Format-PtPortOwners $notJson.Listeners)
     # What Windows build 26300 answered for a running server: wrong states on the listeners.

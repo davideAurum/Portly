@@ -170,7 +170,7 @@ describe('MailWidget: no mail account (PERF-2)', () => {
 describe('MailWidget: account sidebar', () => {
   afterEach(() => vi.useRealTimers());
 
-  function renderSidebar(patch: Partial<MailConfig> = {}, summaries: MailAccountSummary[] = [GMAIL, YAHOO]) {
+  function renderSidebar(patch: Partial<MailConfig> = {}, summaries: MailAccountSummary[] = [GMAIL, YAHOO], extraMocks: Record<string, ApiMock> = {}) {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(NOW);
     const header = document.createElement('div');
@@ -185,6 +185,7 @@ describe('MailWidget: account sidebar', () => {
           'GET /api/settings': settings(),
           'GET /api/accounts': [account({ id: 'm1', kind: 'microsoft', label: 'Outlook' }), account({ id: 'g1', label: 'Personal Gmail' })],
           'GET /api/mail/summary': summaries,
+          ...extraMocks,
         },
       },
     );
@@ -232,10 +233,38 @@ describe('MailWidget: account sidebar', () => {
     expect(await screen.findByText('Sender g-new')).toBeInTheDocument();
   });
 
-  it('has no sidebar with a single account', async () => {
+  it('a single account has the sidebar too (for its folders), without a visibility switch', async () => {
     renderSidebar({}, [GMAIL]);
     await screen.findByText('Sender g-new');
-    expect(screen.queryByRole('navigation', { name: 'Mail accounts' })).not.toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Mail accounts' });
+    expect(within(nav).getByText('Personal Gmail')).toBeInTheDocument();
+    expect(within(nav).queryByRole('switch')).not.toBeInTheDocument();
+  });
+
+  it('unfolds an account into its folder tree; ticking a folder lists it (saved per account)', async () => {
+    const user = userEvent.setup();
+    const tree = [
+      { id: 'INBOX', name: 'Inbox', parentId: null, role: 'inbox', selectable: true },
+      { id: 'Clients', name: 'Clients', parentId: null, role: null, selectable: false },
+      { id: 'Clients/Acme', name: 'Acme', parentId: 'Clients', role: null, selectable: true },
+    ];
+    const { patches } = renderSidebar({}, [GMAIL], { 'GET /api/mail/g1/folders': { accountId: 'g1', folders: tree } });
+    await screen.findByText('Sender g-new');
+    await user.click(screen.getByRole('button', { name: 'Show the folders of Personal Gmail' }));
+    const list = await screen.findByRole('list', { name: 'Folders of Personal Gmail' });
+    // The system folder (Inbox) is not offered; a folder that cannot be opened is a plain label.
+    expect(within(list).queryByText('Inbox')).not.toBeInTheDocument();
+    expect(within(list).getAllByRole('checkbox')).toHaveLength(1);
+    await user.click(within(list).getByRole('checkbox', { name: 'Acme' }));
+    expect(patches).toContainEqual({ customFolders: { g1: ['Clients/Acme'] } });
+  });
+
+  it('says so when the account has no folders to show', async () => {
+    const user = userEvent.setup();
+    renderSidebar({}, [GMAIL], { 'GET /api/mail/g1/folders': mockError(422, 'validation_failed', 'no') });
+    await screen.findByText('Sender g-new');
+    await user.click(screen.getByRole('button', { name: 'Show the folders of Personal Gmail' }));
+    expect(await screen.findByText('Folders are not available for this account.')).toBeInTheDocument();
   });
 });
 

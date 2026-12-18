@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query';
-import type { MailAccountSummary, MailFolder } from '@portly/shared';
+import type { MailAccountSummary, MailFolder, MailFolderNode, MailFoldersResponse } from '@portly/shared';
 import { toast, toastError, toastUndo } from '../ui/toast.ts';
 import { apiGet, apiPath, apiPost, isApiError } from './client.ts';
 import { qk } from './keys.ts';
@@ -20,6 +20,14 @@ export interface MailSummaryParams {
   accountIds: 'all' | readonly string[];
   /** Folders to list per account; the inbox when omitted. */
   folders?: readonly MailFolder[];
+  /** The owner's own folders to list too, by account id (ids from {@link useMailFolders}). */
+  customFolders?: Readonly<Record<string, readonly string[]>>;
+}
+
+/** The `<accountId>:<folderId>` pairs of the custom folders, sorted, at most 50 (the server's limit). */
+export function customFolderPairs(params: MailSummaryParams): string[] {
+  const pairs = Object.entries(params.customFolders ?? {}).flatMap(([accountId, ids]) => ids.map((id) => `${accountId}:${id}`));
+  return pairs.sort().slice(0, 50);
 }
 
 const FOLDER_ORDER: readonly MailFolder[] = ['inbox', 'sent', 'drafts', 'spam', 'trash'];
@@ -34,9 +42,10 @@ function folderList(params: MailSummaryParams): MailFolder[] | null {
 export function mailSummaryKey(params: MailSummaryParams) {
   const accountIds = params.accountIds === 'all' ? 'all' : [...params.accountIds].sort().join(',');
   const folders = folderList(params)?.join(',');
+  const custom = customFolderPairs(params);
   return [
     ...qk.mail.summary(),
-    { maxMessages: params.maxMessages, unreadOnly: params.unreadOnly, accountIds, ...(folders === undefined ? {} : { folders }) },
+    { maxMessages: params.maxMessages, unreadOnly: params.unreadOnly, accountIds, ...(folders === undefined ? {} : { folders }), ...(custom.length === 0 ? {} : { custom }) },
   ] as const;
 }
 
@@ -45,6 +54,7 @@ export function mailSummaryPath(params: MailSummaryParams): string {
   if (params.accountIds !== 'all') search.set('accountIds', params.accountIds.join(','));
   const folders = folderList(params);
   if (folders !== null) search.set('folders', folders.join(','));
+  for (const pair of customFolderPairs(params)) search.append('folder', pair);
   return `/api/mail/summary?${search}`;
 }
 
@@ -59,6 +69,18 @@ export function useMailSummary(params: MailSummaryParams, options: { enabled?: b
     staleTime: MAIL_STALE_TIME_MS,
     refetchInterval: MAIL_REFETCH_INTERVAL_MS,
     refetchIntervalInBackground: false,
+    enabled: options.enabled ?? true,
+  });
+}
+
+/** An account's folder tree (labels, folders, mailboxes); cached for five minutes, never persisted (mail is not). */
+export function useMailFolders(accountId: string, options: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: qk.mail.folders(accountId),
+    queryFn: async ({ signal }): Promise<MailFolderNode[]> =>
+      (await apiGet<MailFoldersResponse>(apiPath`/api/mail/${accountId}/folders`, { signal })).folders,
+    staleTime: 5 * 60_000,
+    retry: false,
     enabled: options.enabled ?? true,
   });
 }

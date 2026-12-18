@@ -342,7 +342,7 @@ describe('devices routes', () => {
       const mine = await json<DevicesResponse>('GET', '/api/devices', { headers: remoteHeaders(secret) });
       expect(mine.status).toBe(200);
       expect(mine.body.devices).toEqual([
-        { id: connected.body.device?.id, label: 'Laptop', browser: 'Chrome on Windows', scope: 'full', approvedVia: 'main-pc', createdAt: new Date(now).toISOString(), lastUsedAt: new Date(now).toISOString(), current: true },
+        { id: connected.body.device?.id, label: 'Laptop', browser: 'Chrome on Windows', scope: 'full', approvedVia: 'main-pc', approvedBy: null, createdAt: new Date(now).toISOString(), lastUsedAt: new Date(now).toISOString(), current: true },
       ]);
       expect((await json<DevicesResponse>('GET', '/api/devices')).body.devices[0]?.current).toBe(false);
       // Used once, the enrollment cookie is spent.
@@ -378,20 +378,32 @@ describe('devices routes', () => {
       ]);
     });
 
-    it('approving and denying stay on this PC: 403 local_only from another PC, cookie or Pages site', async () => {
+    it('a connected full device approves and denies; the Pages site on another PC may not, and the new device says who approved it', async () => {
       ctx.close();
       setup({ ...TEST_REMOTE_ENV, ...TEST_PAGES_ENV });
       const device = connectTestDevice(ctx, { label: 'Desk' });
-      const { body } = await ask('Laptop');
-      for (const headers of [remoteHeaders(device.secret), remotePagesHeaders(device.secret)]) {
-        for (const action of ['approve', 'deny']) {
-          const res = await json<ErrorBody>('POST', `/api/devices/requests/${body.id}/${action}`, { headers });
-          expect(res.status, action).toBe(403);
-          expect(res.body.error.code, action).toBe('local_only');
-        }
+      const first = await ask('Laptop');
+      const second = await ask('Tablet');
+      // The Pages site on another PC (its device secret) is refused.
+      for (const action of ['approve', 'deny']) {
+        const res = await json<ErrorBody>('POST', `/api/devices/requests/${first.body.id}/${action}`, { headers: remotePagesHeaders(device.secret) });
+        expect(res.status, action).toBe(403);
+        expect(res.body.error.code, action).toBe('local_only');
       }
-      expect(ctx.devices.listRequests().map((r) => [r.id, r.status])).toEqual([[body.id, 'pending']]);
-      expect((await json<DevicesResponse>('GET', '/api/devices', { headers: remoteHeaders(device.secret) })).status).toBe(200);
+      expect(ctx.devices.listRequests().map((r) => r.status)).toEqual(['pending', 'pending']);
+
+      // The device on Portly's own page may.
+      const approved = await json<{ approved: true }>('POST', `/api/devices/requests/${first.body.id}/approve`, { headers: remoteHeaders(device.secret) });
+      expect(approved.status).toBe(200);
+      expect((await testRequest(app, 'POST', `/api/devices/requests/${second.body.id}/deny`, { headers: remoteHeaders(device.secret) })).status).toBe(204);
+      expect((await poll(first.enroll)).body).toMatchObject({ status: 'approved', device: { label: 'Laptop' } });
+      expect((await poll(second.enroll)).body).toMatchObject({ status: 'denied' });
+      const list = await json<DevicesResponse>('GET', '/api/devices', { headers: remoteHeaders(device.secret) });
+      expect(list.body.devices.map((d) => [d.label, d.approvedBy])).toEqual([['Laptop', 'Desk'], ['Desk', null]]);
+
+      // Removing devices stays on this PC.
+      const removal = await json<ErrorBody>('DELETE', `/api/devices/${device.record.id}`, { headers: remoteHeaders(device.secret) });
+      expect(removal.status).toBe(403);
     });
 
     it('the Pages site paired on this PC approves and denies, but may not ask to connect', async () => {

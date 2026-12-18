@@ -114,7 +114,7 @@ The scripts share their output helpers (`Write-PtStep`, `Write-PtOk`, `Write-PtF
   step works, and a progress bar while Portly is starting (`Wait-PtHealth`). The banner names
   the command and what it does; for `portly status` it shows a light with the overall state
   instead: Healthy, Warnings (the vault is not ready, other Portly servers run, or a browser cannot start Portly), Not running
-  or Errors (`Get-PtOverallStatus`). `portly -v` shows the kind of install. `portly update`
+  or Errors (`Get-PtOverallStatus`). `portly -v` shows the kind of install. `portly devices [approve|deny <code>] [--port <n>]` (`Invoke-PtDevices`) lists the PCs and browsers waiting to connect and the connected ones, and answers a waiting one by its code, from a shell on the main PC (SSH too): it calls `/api/devices` and `/api/devices/requests/:id/approve|deny` on the task's port (or `--port`) as Portly's own page does (`X-Portly: 1`, no Origin), with no pairing or device cookie. `portly update`
   runs the installer or `update.ps1` in a child PowerShell and shows its lines in the theme,
   with a spinner and the step's elapsed time while it is quiet (`Invoke-PtStreamedProcess`).
   The spinner line is cut to the window's width (with an ellipsis), so it never wraps and

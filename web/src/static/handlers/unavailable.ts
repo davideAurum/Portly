@@ -44,6 +44,7 @@ export const UNAVAILABLE_ROUTES: readonly UnavailableRoute[] = Object.freeze([
   route('PATCH', '/api/calendar/ics/:id', 'Subscribing to ICS feeds'),
   // web/src/api/mail.ts (§7 Mail)
   route('GET', '/api/mail/summary', 'Mail'),
+  route('GET', '/api/mail/:accountId/folders', 'Mail'),
   route('POST', '/api/mail/:accountId/messages/:id/read', 'Mail'),
   route('POST', '/api/mail/:accountId/messages/:id/archive', 'Mail'),
   route('POST', '/api/mail/:accountId/messages/:id/trash', 'Mail'),

@@ -1,0 +1,33 @@
+/* The grab area on a sidebar's right border (the sidebar's box is position: relative). */
+.grip {
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  bottom: 0;
+  right: -4px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.grip::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: transparent;
+  transition: background var(--pt-dur-fast, 120ms);
+}
+
+.grip:hover::after,
+.grip:focus-visible::after,
+.grip[data-dragging='true']::after {
+  background: var(--pt-focus);
+}
+
+.grip:focus-visible {
+  outline: none;
+}

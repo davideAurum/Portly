@@ -54,6 +54,7 @@ import { Tooltip } from '../../ui/Tooltip.tsx';
 import type { WidgetProps } from '../types.ts';
 import { AgendaView } from './AgendaView.tsx';
 import { CalendarSidebar } from './CalendarSidebar.tsx';
+import { clampSidebarWidth } from './sidebarSize.ts';
 import { CalendarWidgetContext, type CalendarWidgetContextValue } from './context.tsx';
 import { EventDialog } from './EventDialog.tsx';
 import type { CalendarConfig } from './index.ts';
@@ -189,6 +190,8 @@ export default function CalendarWidget({ config, setConfig, size }: WidgetProps<
   // The sidebar's open state and calendar selection work the same way.
   const [sidebarOpen, setSidebarOpen] = useState(config.sidebar);
   useEffect(() => setSidebarOpen(config.sidebar), [config.sidebar]);
+  const [sidebarWidth, setSidebarWidth] = useState(() => clampSidebarWidth(config.sidebarWidth));
+  useEffect(() => setSidebarWidth(clampSidebarWidth(config.sidebarWidth)), [config.sidebarWidth]);
   const [calendarIds, setCalendarIds] = useState(config.calendarIds);
   useEffect(() => setCalendarIds(config.calendarIds), [config.calendarIds]);
   const range = viewRange(view, anchor, config.days, fmt.weekStartsOn);
@@ -228,6 +231,12 @@ export default function CalendarWidget({ config, setConfig, size }: WidgetProps<
   const toggleSidebar = () => {
     setSidebarOpen(!sidebarOpen);
     void setConfig({ sidebar: !sidebarOpen });
+  };
+  // Dragging moves the border at once; the width is saved when the drag ends (or a key is pressed).
+  const resizeSidebar = (width: number, save: boolean) => {
+    const next = clampSidebarWidth(width);
+    setSidebarWidth(next);
+    if (save) void setConfig({ sidebarWidth: next });
   };
   const writable = useMemo(() => calendarList.filter((c) => c.writable), [calendarList]);
   const preferredCalendar = settings.data?.calendar.defaultCalendarId ?? null;
@@ -425,7 +434,7 @@ export default function CalendarWidget({ config, setConfig, size }: WidgetProps<
     <CalendarWidgetContext.Provider value={context}>
       <div className={styles.root}>
         {headerActions}
-        {showToolbar && sidebarOpen ? <CalendarSidebar groups={calendarGroups} selected={selectedIds} onToggle={toggleCalendars} /> : null}
+        {showToolbar && sidebarOpen ? <CalendarSidebar groups={calendarGroups} selected={selectedIds} onToggle={toggleCalendars} width={sidebarWidth} onResize={resizeSidebar} /> : null}
         <div className={styles.main}>
         {showToolbar ? (
           <div className={styles.toolbar}>

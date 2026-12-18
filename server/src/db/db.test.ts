@@ -350,8 +350,8 @@ describe('migrations', () => {
     it('keeps every existing device and request full, and changes nothing else about them', () => {
       populatedAt007(db);
       const before = db.get('SELECT * FROM devices');
-      expect(migrate(db)).toEqual(['008_device_scope.sql', '009_device_approved_via.sql']);
-      expect(db.get('SELECT * FROM devices')).toEqual({ ...before, scope: 'full', approved_via: 'main-pc' });
+      expect(migrate(db)).toEqual(['008_device_scope.sql', '009_device_approved_via.sql', '010_device_approved_by.sql']);
+      expect(db.get('SELECT * FROM devices')).toEqual({ ...before, scope: 'full', approved_via: 'main-pc', approved_by: null });
       expect(db.get<{ scope: string }>('SELECT scope FROM device_requests')?.scope).toBe('full');
     });
 

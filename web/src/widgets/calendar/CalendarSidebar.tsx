@@ -5,6 +5,8 @@
 import { Eye, EyeOff } from 'lucide-react';
 import { eventColorStyle } from './labels.ts';
 import type { CalendarGroup } from './model.ts';
+import { SidebarResizer } from '../SidebarResizer.tsx';
+import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from './sidebarSize.ts';
 import styles from './Calendar.module.css';
 
 interface Props {
@@ -12,10 +14,15 @@ interface Props {
   /** Ids of the calendars this widget shows. */
   selected: ReadonlySet<string>;
   onToggle(ids: readonly string[], on: boolean): void;
+  /** The width in px (already within the limits of sidebarSize.ts). */
+  width: number;
+  /** The border moved: `save` is false while dragging and true when the width is final. */
+  onResize(width: number, save: boolean): void;
 }
 
-export function CalendarSidebar({ groups, selected, onToggle }: Props) {
+export function CalendarSidebar({ groups, selected, onToggle, width, onResize }: Props) {
   return (
+    <div className={styles.sidebarBox} style={{ width }}>
     <nav className={styles.sidebar} aria-label="Calendars">
       {groups.map((group) => {
         const shown = group.calendars.filter((c) => selected.has(c.id)).length;
@@ -64,5 +71,7 @@ export function CalendarSidebar({ groups, selected, onToggle }: Props) {
         );
       })}
     </nav>
+    <SidebarResizer width={width} min={SIDEBAR_MIN_WIDTH} max={SIDEBAR_MAX_WIDTH} onResize={onResize} label="Calendar list width" />
+    </div>
   );
 }

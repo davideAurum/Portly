@@ -2,7 +2,7 @@
  * Pure view logic of the mail widget: grouping (merged by date / by account), unread totals,
  * sender labels and the link a row opens (message link, else the account's webmail inbox).
  */
-import { MAIL_FOLDERS, type MailAccountSummary, type MailAddress, type MailFolder, type MailMessage } from '@portly/shared';
+import { MAIL_FOLDERS, type MailAccountSummary, type MailAddress, type MailFolder, type MailFolderNode, type MailMessage } from '@portly/shared';
 import { safeHref } from '../../lib/openUrl.ts';
 
 export interface MailRow {
@@ -39,6 +39,61 @@ export function toggleFolder(folders: readonly MailFolder[], folder: MailFolder,
 /** The folder a message came from (older answers carry none: the inbox). */
 export function folderOf(message: MailMessage): MailFolder {
   return message.folder ?? 'inbox';
+}
+
+export interface FolderTreeRow {
+  node: MailFolderNode;
+  depth: number;
+  /** The system folders have their own chips: they show only as the way to a folder inside them. */
+  pickable: boolean;
+}
+
+/**
+ * The account's folder tree as indented rows, in the server's order (parents before children): the
+ * owner's own folders, and the system folders only when one of the owner's folders sits inside them.
+ * A folder that cannot be opened (a mailbox that only holds others) shows but cannot be ticked.
+ */
+export function folderTreeRows(nodes: readonly MailFolderNode[]): FolderTreeRow[] {
+  const byId = new Map(nodes.map((n) => [n.id, n] as const));
+  const keep = new Set<string>();
+  for (const node of nodes) {
+    if (node.role !== null) continue;
+    for (let at: MailFolderNode | undefined = node, hops = 0; at !== undefined && !keep.has(at.id) && hops < 32; hops++) {
+      keep.add(at.id);
+      at = at.parentId === null ? undefined : byId.get(at.parentId);
+    }
+  }
+  const depthOf = new Map<string, number>();
+  const rows: FolderTreeRow[] = [];
+  for (const node of nodes) {
+    if (!keep.has(node.id)) continue;
+    const depth = node.parentId === null ? 0 : (depthOf.get(node.parentId) ?? 0) + 1;
+    depthOf.set(node.id, depth);
+    rows.push({ node, depth: Math.min(depth, 6), pickable: node.role === null && node.selectable });
+  }
+  return rows;
+}
+
+/** `ids` with `id` ticked or not (at most 20 per account, like the server). */
+export function toggleCustomFolder(ids: readonly string[], id: string, on: boolean): string[] {
+  const next = ids.filter((x) => x !== id);
+  if (on) next.push(id);
+  return next.slice(-20);
+}
+
+/** The ticked folders that still exist (a deleted label is dropped), by account id, empty accounts left out. */
+export function pruneCustomFolders(
+  current: Readonly<Record<string, readonly string[]>>,
+  accountId: string,
+  tree: readonly MailFolderNode[],
+): Record<string, string[]> {
+  const known = new Set(tree.map((n) => n.id));
+  const out: Record<string, string[]> = {};
+  for (const [id, ids] of Object.entries(current)) {
+    const kept = id === accountId ? ids.filter((x) => known.has(x)) : [...ids];
+    if (kept.length > 0) out[id] = kept;
+  }
+  return out;
 }
 
 /** The accounts not switched off in the sidebar (server order kept). */

@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { INSTANCE, ORIGIN, START, TOKEN, harness, healthBody, jsonResponse, pairingRecord, type Harness } from './__fixtures__/fakes.ts';
+import { REVOKE_CONFIRM_MS } from './controller.ts';
 import { MODE_SWITCH_TOAST_KEY } from './pairing.ts';
 
 const REMOTE = 'https://desk.tail1234.ts.net';
@@ -67,6 +68,9 @@ describe('controller: Portly on another PC', () => {
     });
     h.controller.start();
     await flush();
+    // Refused once: not believed yet.
+    expect(h.store.read()).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(REVOKE_CONFIRM_MS + 6_000);
     expect(h.controller.getState()).toMatchObject({ status: 'revoked', paired: false, remoteOrigin: REMOTE });
     expect(h.store.read()).toBeNull();
     expect(h.session.getItem(MODE_SWITCH_TOAST_KEY)).toBe('browser:revoked:remote');

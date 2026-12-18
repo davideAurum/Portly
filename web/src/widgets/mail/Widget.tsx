@@ -5,16 +5,20 @@
  * the account supports it) and trash — all optimistic. With several accounts a collapsible left
  * sidebar lists them with visibility switches (`hiddenAccountIds`, `sidebarCollapsed` in config). Folder
  * chips above the list (Inbox, Sent, Drafts, Spam, Trash; `folders` in config, at least one on) choose
- * which folders every account lists; with several on, each row carries its folder. A row opens the message (or the account's
+ * which folders every account lists; with several on, each row carries its folder. Each account in the
+ * sidebar unfolds into its own folder tree (labels, folders, mailboxes; `customFolders` in config): a ticked
+ * folder is listed with the rest and its rows carry its name. A row opens the message (or the account's
  * webmail) in a new tab through `safeHref`. Accounts that fail show their own error row
  * (Reconnect for `reauth_required`); no mail account at all → a CTA to Settings › Accounts.
  * Everything provider-supplied is rendered as plain React text. An account whose error changes is
  * recorded as a `widget` diagnostic event (`diagnostics.ts`), from answers fetched in this page
  * load only (a restored cache only repeats an old state).
  */
-import { useEffect, useId, useMemo } from 'react';
+import { Fragment, useEffect, useId, useMemo, useState } from 'react';
 import {
   Archive,
+  ChevronDown,
+  ChevronRight,
   CircleAlert,
   ExternalLink as ExternalLinkIcon,
   Mail,
@@ -27,10 +31,12 @@ import {
   Trash2,
   Unplug,
 } from 'lucide-react';
+import { SidebarResizer } from '../SidebarResizer.tsx';
+import { clampMailSidebarWidth, MAIL_SIDEBAR_MAX_WIDTH, MAIL_SIDEBAR_MIN_WIDTH } from './sidebarSize.ts';
 import { MAIL_FOLDERS, type MailAccountSummary, type MailFolder } from '@portly/shared';
 import { isApiError } from '../../api/client.ts';
 import { useAccounts } from '../../api/accounts.ts';
-import { useMailActions, useMailSummary, type MailActionInput, type MailSummaryParams } from '../../api/mail.ts';
+import { useMailActions, useMailFolders, useMailSummary, type MailActionInput, type MailSummaryParams } from '../../api/mail.ts';
 import { useWidgetFrame, WidgetActions } from '../../grid/WidgetContext.tsx';
 import { linkProps } from '../../lib/openUrl.ts';
 import { accountColor } from '../../ui/accounts/AccountBadge.tsx';
@@ -50,6 +56,9 @@ import {
   FOLDER_LABELS,
   failedAccounts,
   folderOf,
+  folderTreeRows,
+  pruneCustomFolders,
+  toggleCustomFolder,
   mergedRows,
   rowHref,
   senderLabel,
@@ -73,14 +82,22 @@ export default function MailWidget({ config, setConfig, size }: WidgetProps<Mail
   const compact = size.h <= 3 || size.w <= 3;
   const noneSelected = Array.isArray(config.accountIds) && config.accountIds.length === 0;
   const params = useMemo<MailSummaryParams>(
-    () => ({ maxMessages: config.maxMessages, unreadOnly: config.unreadOnly, accountIds: config.accountIds, folders: config.folders }),
-    [config.maxMessages, config.unreadOnly, config.accountIds, config.folders],
+    () => ({
+      maxMessages: config.maxMessages,
+      unreadOnly: config.unreadOnly,
+      accountIds: config.accountIds,
+      folders: config.folders,
+      customFolders: config.customFolders,
+    }),
+    [config.maxMessages, config.unreadOnly, config.accountIds, config.folders, config.customFolders],
   );
   // The (persisted) account list tells a new tab at once when there is no mail account at all,
   // so the summary is not requested (it could only answer 409) and no skeleton flashes.
   const accounts = useAccounts();
   const noMailAccount = accounts.data !== undefined && !accounts.data.some((a) => a.capabilities.includes('mail') && a.enabledCapabilities.includes('mail'));
-  const query = useMailSummary(params, { enabled: !noneSelected && !noMailAccount });
+  const query = useMailSummary(params, {
+    enabled: !noneSelected && !noMailAccount,
+  });
   const { run } = useMailActions();
   const fetched = query.isFetchedAfterMount ? query.data : undefined;
   useEffect(() => {
@@ -121,9 +138,17 @@ interface MailContentProps {
 }
 
 function MailContent({ summaries: all, config, meta, run, compact, setConfig }: MailContentProps) {
+  const [sidebarWidth, setSidebarWidth] = useState(() => clampMailSidebarWidth(config.sidebarWidth));
+  useEffect(() => setSidebarWidth(clampMailSidebarWidth(config.sidebarWidth)), [config.sidebarWidth]);
+  // Dragging moves the border at once; the width is saved when the drag ends (or a key is pressed).
+  const resizeSidebar = (width: number, save: boolean) => {
+    const next = clampMailSidebarWidth(width);
+    setSidebarWidth(next);
+    if (save) void setConfig({ sidebarWidth: next });
+  };
   const multi = all.length > 1;
   const summaries = multi ? visibleSummaries(all, config.hiddenAccountIds) : all;
-  const showSidebar = multi && !compact;
+  const showSidebar = !compact;
   const foldersBar = compact ? null : <FolderBar folders={config.folders} onChange={(folders) => void setConfig({ folders })} />;
   const list =
     summaries.length === 0 ? (
@@ -143,7 +168,11 @@ function MailContent({ summaries: all, config, meta, run, compact, setConfig }: 
       <AccountSidebar
         summaries={all}
         hiddenIds={config.hiddenAccountIds}
+        customFolders={config.customFolders}
+        onCustomFoldersChange={(customFolders) => void setConfig({ customFolders: { ...customFolders } as Record<string, string[]> })}
         collapsed={config.sidebarCollapsed}
+        width={sidebarWidth}
+        onResize={resizeSidebar}
         onCollapsedChange={(sidebarCollapsed) => void setConfig({ sidebarCollapsed })}
         onVisibleChange={(accountId, visible) =>
           void setConfig({
@@ -197,19 +226,48 @@ function FolderBar({ folders, onChange }: { folders: readonly MailFolder[]; onCh
 interface AccountSidebarProps {
   summaries: MailAccountSummary[];
   hiddenIds: readonly string[];
+  customFolders: Readonly<Record<string, readonly string[]>>;
+  onCustomFoldersChange: (customFolders: Record<string, readonly string[]>) => void;
   collapsed: boolean;
+  /** The open sidebar's width in px. */
+  width: number;
+  onResize: (width: number, save: boolean) => void;
   onCollapsedChange: (collapsed: boolean) => void;
   onVisibleChange: (accountId: string, visible: boolean) => void;
   onShowAll: () => void;
 }
 
-function AccountSidebar({ summaries, hiddenIds, collapsed, onCollapsedChange, onVisibleChange, onShowAll }: AccountSidebarProps) {
+function AccountSidebar({
+  summaries,
+  hiddenIds,
+  customFolders,
+  onCustomFoldersChange,
+  collapsed,
+  width,
+  onResize,
+  onCollapsedChange,
+  onVisibleChange,
+  onShowAll,
+}: AccountSidebarProps) {
   const listId = useId();
   const hidden = new Set(hiddenIds);
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleOpen = (accountId: string) =>
+    setOpen((current) => {
+      const next = new Set(current);
+      if (!next.delete(accountId)) next.add(accountId);
+      return next;
+    });
   const hiddenCount = summaries.filter((s) => hidden.has(s.accountId)).length;
   const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
   return (
-    <nav className={styles.sidebar} data-collapsed={collapsed ? 'true' : undefined} aria-label="Mail accounts" data-no-grid-drag="">
+    <nav
+      className={styles.sidebar}
+      style={collapsed ? undefined : { width }}
+      data-collapsed={collapsed ? 'true' : undefined}
+      aria-label="Mail accounts"
+      data-no-grid-drag=""
+    >
       <div className={styles.sidebarHead}>
         {collapsed ? null : <span className={styles.sidebarTitle}>Accounts</span>}
         <IconButton
@@ -224,42 +282,68 @@ function AccountSidebar({ summaries, hiddenIds, collapsed, onCollapsedChange, on
       <ul id={listId} className={styles.sidebarList}>
         {summaries.map((summary) => {
           const visible = !hidden.has(summary.accountId);
-          const color = accountColor({ id: summary.accountId, color: summary.color });
+          const color = accountColor({
+            id: summary.accountId,
+            color: summary.color,
+          });
           const unread = !summary.error && summary.unread > 0 ? summary.unread : 0;
+          const canUnfold = !collapsed && !summary.error;
+          const unfolded = canUnfold && open.has(summary.accountId);
+          const ticked = customFolders[summary.accountId]?.length ?? 0;
           return (
-            <li key={summary.accountId} className={styles.sidebarItem} data-hidden={visible ? undefined : 'true'}>
-              {collapsed ? (
-                <button
-                  type="button"
-                  className={styles.railButton}
-                  aria-pressed={visible}
-                  aria-label={`${visible ? 'Hide' : 'Show'} ${summary.label}${unread > 0 ? `, ${unread} unread` : ''}`}
-                  title={`${summary.label}${visible ? '' : ' (hidden)'}`}
-                  onClick={() => onVisibleChange(summary.accountId, !visible)}
-                >
-                  <span className={styles.dot} style={{ backgroundColor: color }} aria-hidden="true" />
-                </button>
-              ) : (
-                <>
-                  <span className={styles.dot} style={{ backgroundColor: color }} aria-hidden="true" />
-                  <span className={styles.sidebarLabel} title={summary.email ?? summary.label}>
-                    {summary.label}
-                  </span>
-                  {summary.error ? <CircleAlert className={styles.sidebarWarn} aria-label="Has a problem" /> : null}
-                  {unread > 0 ? (
-                    <span className={styles.sidebarCount} title={`${unread} unread`}>
-                      {countLabel(unread)}
+            <Fragment key={summary.accountId}>
+              <li className={styles.sidebarItem} data-hidden={visible ? undefined : 'true'}>
+                {collapsed ? (
+                  <button
+                    type="button"
+                    className={styles.railButton}
+                    aria-pressed={visible}
+                    aria-label={`${visible ? 'Hide' : 'Show'} ${summary.label}${unread > 0 ? `, ${unread} unread` : ''}`}
+                    title={`${summary.label}${visible ? '' : ' (hidden)'}`}
+                    onClick={() => onVisibleChange(summary.accountId, !visible)}
+                  >
+                    <span className={styles.dot} style={{ backgroundColor: color }} aria-hidden="true" />
+                  </button>
+                ) : (
+                  <>
+                    {canUnfold ? (
+                      <button
+                        type="button"
+                        className={styles.unfold}
+                        aria-expanded={unfolded}
+                        aria-label={`${unfolded ? 'Hide' : 'Show'} the folders of ${summary.label}${ticked > 0 ? `, ${ticked} ticked` : ''}`}
+                        onClick={() => toggleOpen(summary.accountId)}
+                      >
+                        {unfolded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+                      </button>
+                    ) : null}
+                    <span className={styles.dot} style={{ backgroundColor: color }} aria-hidden="true" />
+                    <span className={styles.sidebarLabel} title={summary.email ?? summary.label}>
+                      {summary.label}
                     </span>
-                  ) : null}
-                  <Switch
-                    size="sm"
-                    checked={visible}
-                    onCheckedChange={(next) => onVisibleChange(summary.accountId, next)}
-                    aria-label={`Show ${summary.label}`}
-                  />
-                </>
-              )}
-            </li>
+                    {summary.error ? <CircleAlert className={styles.sidebarWarn} aria-label="Has a problem" /> : null}
+                    {unread > 0 ? (
+                      <span className={styles.sidebarCount} title={`${unread} unread`}>
+                        {countLabel(unread)}
+                      </span>
+                    ) : null}
+                    {summaries.length > 1 ? (
+                      <Switch
+                        size="sm"
+                        checked={visible}
+                        onCheckedChange={(next) => onVisibleChange(summary.accountId, next)}
+                        aria-label={`Show ${summary.label}`}
+                      />
+                    ) : null}
+                  </>
+                )}
+              </li>
+              {unfolded ? (
+                <li className={styles.folderTree}>
+                  <AccountFolders accountId={summary.accountId} label={summary.label} customFolders={customFolders} onChange={onCustomFoldersChange} />
+                </li>
+              ) : null}
+            </Fragment>
           );
         })}
       </ul>
@@ -268,7 +352,66 @@ function AccountSidebar({ summaries, hiddenIds, collapsed, onCollapsedChange, on
           Show all
         </Button>
       ) : null}
+      {collapsed ? null : (
+        <SidebarResizer width={width} min={MAIL_SIDEBAR_MIN_WIDTH} max={MAIL_SIDEBAR_MAX_WIDTH} onResize={onResize} label="Account list width" />
+      )}
     </nav>
+  );
+}
+
+/** One account's folder tree: tick a folder to list it with the rest. */
+function AccountFolders({
+  accountId,
+  label,
+  customFolders,
+  onChange,
+}: {
+  accountId: string;
+  label: string;
+  customFolders: Readonly<Record<string, readonly string[]>>;
+  onChange: (customFolders: Record<string, readonly string[]>) => void;
+}) {
+  const tree = useMailFolders(accountId);
+  const selected = customFolders[accountId] ?? [];
+  const rows = useMemo(() => folderTreeRows(tree.data ?? []), [tree.data]);
+  // A folder that was deleted meanwhile is dropped from the selection once the tree is known.
+  useEffect(() => {
+    if (tree.data === undefined) return;
+    const known = new Set(tree.data.map((n) => n.id));
+    if (selected.some((id) => !known.has(id))) onChange(pruneCustomFolders(customFolders, accountId, tree.data));
+  }, [tree.data, selected, customFolders, accountId, onChange]);
+  if (tree.isPending) return <p className={styles.folderNote}>Loading folders…</p>;
+  if (tree.isError) return <p className={styles.folderNote}>Folders are not available for this account.</p>;
+  if (rows.length === 0) return <p className={styles.folderNote}>No folders of your own yet.</p>;
+  return (
+    <ul className={styles.folderList} aria-label={`Folders of ${label}`}>
+      {rows.map(({ node, depth, pickable }) => {
+        const on = selected.includes(node.id);
+        return (
+          <li key={node.id} className={styles.folderRow} style={{ paddingInlineStart: depth * 12 }}>
+            {pickable ? (
+              <label className={styles.folderLabel} title={node.name}>
+                <input
+                  type="checkbox"
+                  checked={on}
+                  onChange={(event) =>
+                    onChange({
+                      ...customFolders,
+                      [accountId]: toggleCustomFolder(selected, node.id, event.target.checked),
+                    })
+                  }
+                />
+                <span className={styles.folderName}>{node.name}</span>
+              </label>
+            ) : (
+              <span className={styles.folderLabel} data-plain="true" title={node.name}>
+                <span className={styles.folderName}>{node.name}</span>
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -290,8 +433,8 @@ function AllHidden({ compact, onShowAll }: { compact: boolean; onShowAll: () => 
 
 function MailBody({ summaries, config, meta, run, compact }: Omit<MailContentProps, 'setConfig'>) {
   const total = totalUnread(summaries);
-  const showFolder = config.folders.length > 1;
-  const inboxOnly = config.folders.length === 1 && config.folders[0] === 'inbox';
+  const showFolder = config.folders.length > 1 || Object.values(config.customFolders).some((ids) => ids.length > 0);
+  const inboxOnly = !showFolder && config.folders.length === 1 && config.folders[0] === 'inbox';
   const header = (
     <WidgetActions>
       <span className={styles.headerActions}>
@@ -386,7 +529,7 @@ function MessageRow({ row, run, showAccount, showFolder }: { row: MailRow; run: 
           {showFolder ? (
             <>
               {' '}
-              <span className={styles.folderTag}>{FOLDER_LABELS[folder]}</span>
+              <span className={styles.folderTag}>{message.folderName ?? FOLDER_LABELS[folder]}</span>
             </>
           ) : null}
         </span>{' '}
@@ -422,7 +565,9 @@ function MessageRow({ row, run, showAccount, showFolder }: { row: MailRow; run: 
         />
         {summary.canArchive && folder === 'inbox' ? <IconButton size="sm" icon={Archive} aria-label="Archive" onClick={() => act('archive')} /> : null}
         {/* §4.10: no resolvable trash target → no action (absent = available). */}
-        {summary.canTrash !== false && folder !== 'trash' ? <IconButton size="sm" icon={Trash2} aria-label="Move to trash" onClick={() => act('trash')} /> : null}
+        {summary.canTrash !== false && folder !== 'trash' ? (
+          <IconButton size="sm" icon={Trash2} aria-label="Move to trash" onClick={() => act('trash')} />
+        ) : null}
       </div>
     </li>
   );
@@ -443,7 +588,16 @@ function AccountGroup({ summary, rows, unreadOnly, showFolder, run, onRetry }: A
   return (
     <section className={styles.group} aria-labelledby={headingId}>
       <header className={styles.groupHeader}>
-        <span className={styles.dot} style={{ backgroundColor: accountColor({ id: summary.accountId, color: summary.color }) }} aria-hidden="true" />
+        <span
+          className={styles.dot}
+          style={{
+            backgroundColor: accountColor({
+              id: summary.accountId,
+              color: summary.color,
+            }),
+          }}
+          aria-hidden="true"
+        />
         <h3 id={headingId} className={styles.groupTitle} title={summary.email ?? undefined}>
           {summary.label}
         </h3>

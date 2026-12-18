@@ -58,6 +58,7 @@ export const qk = {
   mail: {
     all: () => ['mail'] as const,
     summary: () => ['mail', 'summary'] as const,
+    folders: (accountId: string) => ['mail', 'folders', accountId] as const,
   },
   music: {
     all: () => ['music'] as const,

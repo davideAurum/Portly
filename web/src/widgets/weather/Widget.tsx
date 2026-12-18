@@ -5,7 +5,7 @@
  * shows the attribution link Open-Meteo's terms (CC BY 4.0) ask for next to its data, and the
  * OpenStreetMap credit (ODbL) while the device location carries a name from Nominatim.
  */
-import type { CSSProperties } from 'react';
+import { useRef, type CSSProperties } from 'react';
 import { Droplets, LocateFixed, MapPin, MapPinOff, Navigation2, RefreshCw, Sunrise, Sunset, Umbrella, Wind } from 'lucide-react';
 import { weatherCodeInfo, type GeneralSettings, type WeatherDay, type WeatherHour, type WeatherReport } from '@portly/shared';
 import { useSettings } from '../../api/settings.ts';
@@ -37,6 +37,7 @@ import {
   formatWind,
 } from './units.ts';
 import { ScrollStrip } from './ScrollStrip.tsx';
+import { useFit } from './useFit.ts';
 import { WeatherIcon } from './WeatherIcon.tsx';
 import styles from './Widget.module.css';
 
@@ -260,9 +261,18 @@ function WeatherView({ report, meta, placeName, placeDetail, source, namedByOsm 
   const showDailyList = tier === 'large' && config.show.daily && days.length > 0;
   const showDayStrip = tier === 'medium' && !config.show.hourly && config.show.daily && days.length > 0;
 
+  // Nothing is added that the card has no room for, and nothing scrolls: while the content is too
+  // tall, parts go in this order (CSS for 1 and 2): 1 the wind/humidity line, 2 feels-like and the
+  // strips' small print, then 3 the strip of a medium card, or one day at a time (down to 3) from
+  // the 7-day list of a large one.
+  const layoutRef = useRef<HTMLDivElement>(null);
+  const fitMax = tier === 'compact' ? 0 : tier === 'large' ? Math.max(3, days.length - 1) : 3;
+  const fit = useFit(layoutRef, fitMax, [tier, wide, days.length, hours.length, config.show.hourly, config.show.daily, tempUnit, locale, placeName, placeDetail ?? ''].join('|'));
+  const listDays = fit > 2 ? days.slice(0, Math.max(3, days.length - (fit - 2))) : days;
+
   return (
-    <div className={styles.root} data-tier={tier} data-wide={wide ? 'true' : undefined} data-testid="weather-view">
-      <div className={styles.layout}>
+    <div className={styles.root} data-tier={tier} data-wide={wide ? 'true' : undefined} data-fit={fit > 0 ? Math.min(fit, 3) : undefined} data-testid="weather-view">
+      <div className={styles.layout} ref={layoutRef}>
         <WidgetActions>
           <StaleIndicator updatedAt={meta.updatedAt} error={meta.stale ? meta.error : undefined} always={isOld} onRetry={meta.refetch} />
         </WidgetActions>
@@ -346,9 +356,9 @@ function WeatherView({ report, meta, placeName, placeDetail, source, namedByOsm 
           </ul>
         ) : null}
 
-        {showHourly ? <HourlyStrip hours={hours} report={report} display={display} nowLocal={nowLocal} /> : null}
-        {showDayStrip ? <DayStrip days={days} nowLocal={nowLocal} display={display} /> : null}
-        {showDailyList ? <DailyList days={days} nowLocal={nowLocal} display={display} currentTemp={current.temp} /> : null}
+        {showHourly && !(tier === 'medium' && fit >= 3) ? <HourlyStrip hours={hours} report={report} display={display} nowLocal={nowLocal} /> : null}
+        {showDayStrip && fit < 3 ? <DayStrip days={days} nowLocal={nowLocal} display={display} /> : null}
+        {showDailyList ? <DailyList days={listDays} nowLocal={nowLocal} display={display} currentTemp={current.temp} /> : null}
       </div>
       <p className={styles.attribution}>
         <ExternalLink href={OPEN_METEO_URL} className={styles.attributionLink}>

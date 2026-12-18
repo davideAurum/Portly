@@ -31,6 +31,8 @@ export type BodyKind = 'json' | 'upload' | 'import';
  * - `paired`: the paired Pages site (hybrid mode, §16) and connected devices (other PCs, §4.2);
  * - `same-pc`: the paired Pages site only, which runs on this PC, never another PC (approving
  *   devices, the vault reset, reading this PC's browser files, starting an OAuth sign-in);
+ * - `approver`: the paired Pages site on this PC and a connected full device on Portly's own page (its
+ *   device cookie), but not the Pages site on another PC (approving a device request);
  * - `enrollment`: anyone on the remote origin, device cookie or not (asking for and polling a
  *   device request); the Pages site on this PC may not call these;
  * - `own-page`: a connected device on Portly's own page (its device cookie, on the remote origin),
@@ -43,7 +45,7 @@ export type BodyKind = 'json' | 'upload' | 'import';
  * Untagged routes are local-only. {@link RouteTable.match} fails closed to the most restrictive.
  * A reporter is refused from every level but the last two, `enrollment` included.
  */
-export type RouteAccess = 'paired' | 'same-pc' | 'enrollment' | 'own-page' | 'reporter' | 'any-device';
+export type RouteAccess = 'paired' | 'same-pc' | 'approver' | 'enrollment' | 'own-page' | 'reporter' | 'any-device';
 
 /**
  * Who, besides Portly's own page on this PC, each access level lets in: `pages` the paired Pages
@@ -55,6 +57,7 @@ type Caller = 'pages' | 'pages-device' | 'device' | 'anon' | 'reporter';
 const CALLERS: Readonly<Record<RouteAccess, readonly Caller[]>> = Object.freeze({
   paired: ['pages', 'pages-device', 'device'],
   'same-pc': ['pages'],
+  approver: ['device', 'pages'],
   enrollment: ['pages-device', 'device', 'anon'],
   'own-page': ['device'],
   reporter: ['reporter'],
@@ -72,6 +75,7 @@ function accessFor(callers: ReadonlySet<Caller>): RouteAccess | undefined {
   const key = [...callers].sort().join(',');
   if (key === 'device,pages,pages-device') return 'paired';
   if (key === 'pages') return 'same-pc';
+  if (key === 'device,pages') return 'approver';
   if (key === 'anon,device,pages-device') return 'enrollment';
   if (key === 'device') return 'own-page';
   if (key === 'reporter') return 'reporter';
@@ -81,12 +85,12 @@ function accessFor(callers: ReadonlySet<Caller>): RouteAccess | undefined {
 
 /** True when the paired Pages site may call a route with this access. */
 export function pagesMayCall(meta: RouteMeta): boolean {
-  return meta.access === 'paired' || meta.access === 'same-pc' || meta.access === 'any-device';
+  return meta.access === 'paired' || meta.access === 'same-pc' || meta.access === 'approver' || meta.access === 'any-device';
 }
 
 /** True when a device of this scope, with its device cookie, may call a route with this access. */
 export function deviceMayCall(meta: RouteMeta, scope: DeviceScope): boolean {
-  if (scope === 'full') return meta.access === 'paired' || meta.access === 'enrollment' || meta.access === 'own-page' || meta.access === 'any-device';
+  if (scope === 'full') return meta.access === 'paired' || meta.access === 'approver' || meta.access === 'enrollment' || meta.access === 'own-page' || meta.access === 'any-device';
   return meta.access === 'reporter' || meta.access === 'any-device';
 }
 
@@ -152,6 +156,11 @@ export function paired(): MiddlewareHandler {
 /** Declares the route as callable by the paired Pages site (on this PC), but never by another PC. */
 export function samePc(): MiddlewareHandler {
   return tag({ access: 'same-pc' });
+}
+
+/** Declares the route as callable by the paired Pages site on this PC and by a connected full device on Portly's own page. */
+export function approver(): MiddlewareHandler {
+  return tag({ access: 'approver' });
 }
 
 /** Declares the route as callable from the remote origin without a device cookie (device requests). */

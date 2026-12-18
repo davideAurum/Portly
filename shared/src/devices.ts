@@ -140,6 +140,11 @@ export const DeviceSummarySchema = z
     scope: DeviceScopeSchema.default('full'),
     /** Absent from a server older than this field: those approve on the main PC only. */
     approvedVia: DeviceApprovalSchema.default('main-pc'),
+    /**
+     * The name of the connected PC that approved it ("another PC" once that one is removed), or null when
+     * the main PC or Tailscale sign-in did. Absent from an older server.
+     */
+    approvedBy: z.string().max(DEVICE_LABEL_MAX).nullable().default(null),
     createdAt: IsoDateTime,
     lastUsedAt: IsoDateTime.nullable(),
     /** The device whose cookie this request carries. */

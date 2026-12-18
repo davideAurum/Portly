@@ -140,6 +140,17 @@ Portly accepts the site.
    (`http://localhost:5757/#/settings/devices`, which forwards to the Pages site when you have
    one). Check that the request shows the same name and code, and choose **Approve**. Choose
    **Deny** for a request you did not make.
+   No screen on the main PC (a headless one, or you are connected to it with SSH)? Run these in
+   a shell on the main PC instead (or approve from any PC that is already connected: its Settings → Devices
+   shows the same Approve and Deny buttons, and the new PC's row says "Approved from <that PC>"):
+
+   ```powershell
+   portly devices                    # the waiting requests, each with its code, and the connected devices
+   portly devices approve K7Q-4MP    # after checking the code on the other PC
+   portly devices deny K7Q-4MP
+   ```
+
+   It asks Portly on that PC's own port, so it needs nothing else: no pairing, no new network access.
 4. The other PC's page loads Portly by itself. A request not answered within 10 minutes expires;
    ask again.
 

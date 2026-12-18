@@ -16,6 +16,11 @@
         the task's server (its supervisor first), development servers and Vite run from a
         Portly checkout. Any other program is left alone. The task stays installed, so the
         extension starts Portly again at the next new tab; portly start starts it now.
+    portly devices [approve <code> | deny <code>] [--port <n>]
+        The other PCs and browsers (Settings -> Devices): lists the requests waiting for approval
+        (each with the code it shows) and the connected devices; approve or deny a waiting one by
+        its code. Run it on the main PC, so it also works over SSH. It asks the server on this
+        PC's own port (the task's, or --port), with the same trust as Portly's own page here.
     portly update [--dry-run] [--version <x>] [--force] [--allow-dirty] [--no-publish]
                   [--yes] [--skip-dependencies]
         Release install: download and install the newest release (or <x>; --force reinstalls)
@@ -68,6 +73,11 @@ $PortlyCliCommands = @(
         Options = @(
             @('--all', 'on every port'),
             @('--dry-run', 'show what would be stopped, stop nothing'))
+    },
+    [pscustomobject]@{
+        Name = 'devices'; Args = '[approve|deny <code>]'; Text = @('List the PCs and browsers waiting to connect and the ones connected;', 'approve or deny a waiting one by the code it shows (run it on the main PC, over SSH too).')
+        Options = @(
+            @('--port <n>', 'ask the Portly on port <n> (default: the task''s port)'))
     },
     [pscustomobject]@{
         Name = 'update'; Args = ''; Text = @('Release install: install the newest release.', 'Git checkout: rebuild everything from the checked-out code.')
@@ -425,6 +435,143 @@ function Invoke-PtDev {
     return $global:LASTEXITCODE
 }
 
+# One request to Portly's own port on this PC, as Portly's own page makes it (X-Portly: 1, no
+# Origin). Returns { Status; Json } ($Status 0: nothing answered; $Json $null when the body is not
+# JSON). It never throws on an HTTP error status.
+function Invoke-PtLocalApi {
+    param(
+        [Parameter(Mandatory)][int]$Port,
+        [Parameter(Mandatory)][ValidateSet('GET', 'POST')][string]$Method,
+        [Parameter(Mandatory)][string]$Path,
+        [double]$TimeoutSeconds = 10
+    )
+    Add-Type -AssemblyName System.Net.Http
+    $handler = New-Object System.Net.Http.HttpClientHandler
+    $handler.UseProxy = $false
+    $handler.AllowAutoRedirect = $false
+    $client = New-Object System.Net.Http.HttpClient -ArgumentList $handler
+    try {
+        $client.Timeout = [System.TimeSpan]::FromSeconds($TimeoutSeconds)
+        $request = New-Object System.Net.Http.HttpRequestMessage -ArgumentList ([System.Net.Http.HttpMethod]::new($Method)), "http://127.0.0.1:$Port$Path"
+        $request.Headers.TryAddWithoutValidation('X-Portly', '1') | Out-Null
+        if ($Method -eq 'POST') {
+            $request.Content = New-Object System.Net.Http.StringContent -ArgumentList '{}', ([System.Text.Encoding]::UTF8), 'application/json'
+        }
+        $response = $client.SendAsync($request).GetAwaiter().GetResult()
+        $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        $json = $null
+        if ($body.Length -gt 0) { try { $json = $body | ConvertFrom-Json } catch { $json = $null } }
+        return [pscustomobject]@{ Status = [int]$response.StatusCode; Json = $json }
+    } catch {
+        return [pscustomobject]@{ Status = 0; Json = $null }
+    } finally {
+        $client.Dispose()
+    }
+}
+
+# The code a person types, K7Q-4MP or k7q4mp, as the server's letters and digits only.
+function ConvertTo-PtDeviceCode {
+    param([AllowEmptyString()][string]$Text)
+    return ("$Text" -replace '[^A-Za-z0-9]', '').ToUpperInvariant()
+}
+
+# "in 7 min" / "expired" for a request's expiry (an ISO time).
+function Format-PtExpiresIn {
+    param([string]$Iso)
+    try { $left = ([DateTimeOffset]::Parse($Iso, [System.Globalization.CultureInfo]::InvariantCulture) - [DateTimeOffset]::UtcNow) } catch { return '' }
+    if ($left.TotalSeconds -le 0) { return 'expired' }
+    if ($left.TotalMinutes -lt 1) { return 'in under a minute' }
+    return ('in {0} min' -f [int][Math]::Ceiling($left.TotalMinutes))
+}
+
+# portly devices [approve|deny <code>] [--port <n>]: the other PCs and browsers that ask to connect
+# (Settings -> Devices), from a shell on the main PC, over SSH too. It talks to the server on
+# this PC's own port, the same trust as Portly's own page there.
+function Invoke-PtDevices {
+    param([AllowEmptyCollection()][string[]]$Options)
+    $action = 'list'
+    $code = $null
+    $port = 0
+    for ($i = 0; $i -lt $Options.Count; $i++) {
+        $option = $Options[$i]
+        if ($option.ToLowerInvariant() -eq '--port') {
+            $number = 0
+            if ($i + 1 -ge $Options.Count -or -not [int]::TryParse($Options[$i + 1], [ref]$number) -or $number -lt 1 -or $number -gt 65535) {
+                Write-PtFailure '--port needs a port number, for example --port 5757.'
+                return 2
+            }
+            $i++
+            $port = $number
+        } elseif ($option.StartsWith('--')) {
+            Write-PtFailure "Unknown option '$option'."
+            return 2
+        } elseif ($i -eq 0 -and $option.ToLowerInvariant() -in 'approve', 'deny') {
+            $action = $option.ToLowerInvariant()
+        } elseif ($action -ne 'list' -and $null -eq $code) {
+            $code = ConvertTo-PtDeviceCode -Text $option
+        } else {
+            Write-PtFailure 'Usage: portly devices [approve <code> | deny <code>] [--port <n>].'
+            return 2
+        }
+    }
+    if ($action -ne 'list' -and [string]::IsNullOrEmpty($code)) {
+        Write-PtFailure "Give the code the other PC shows, for example: portly devices $action K7Q-4MP"
+        return 2
+    }
+    if ($port -eq 0) { $port = (Get-PtPortSetting -Scope Task).Port }
+
+    $listing = Invoke-PtLocalApi -Port $port -Method GET -Path '/api/devices'
+    if ($listing.Status -eq 0) {
+        Write-PtFailure "Portly does not answer on port $port. Is it running on this PC? Try: portly start"
+        return 1
+    }
+    if ($listing.Status -ne 200 -or $null -eq $listing.Json) {
+        Write-PtFailure "Portly on port $port refused the device list (HTTP $($listing.Status)). Is this the Portly server?"
+        return 1
+    }
+    $requests = @(Get-PtProperty $listing.Json 'requests')
+    $devices = @(Get-PtProperty $listing.Json 'devices')
+    $requests = @($requests | Where-Object { $null -ne $_ })
+    $devices = @($devices | Where-Object { $null -ne $_ })
+
+    if ($action -eq 'list') {
+        if ($null -eq (Get-PtProperty $listing.Json 'remoteOrigin')) {
+            Write-PtInfo 'Other PCs are switched off (no PORTLY_REMOTE_ORIGIN), so nothing can ask to connect.'
+        }
+        Write-PtSection 'Waiting for approval'
+        if ($requests.Count -eq 0) { Write-PtInfo 'No request is waiting.' }
+        foreach ($request in $requests) {
+            Write-PtField $request.code ("$($request.label) - $($request.browser) - $(Format-PtExpiresIn $request.expiresAt)")
+        }
+        Write-PtSection 'Connected'
+        if ($devices.Count -eq 0) { Write-PtInfo 'No other PC or browser is connected.' }
+        foreach ($device in $devices) {
+            $via = if ((Get-PtProperty $device 'approvedVia') -eq 'tailscale') { ', signed in with Tailscale' } else { '' }
+            $last = if ($null -eq $device.lastUsedAt) { 'never used' } else { "last used $($device.lastUsedAt)" }
+            Write-PtField $device.label ("$($device.browser) - $last$via")
+        }
+        if ($requests.Count -gt 0) { Write-PtInfo 'Approve one with: portly devices approve <code> (after checking the code on the other PC).' }
+        return 0
+    }
+
+    $matching = @($requests | Where-Object { (ConvertTo-PtDeviceCode -Text $_.code) -eq $code })
+    if ($matching.Count -eq 0) {
+        $waiting = if ($requests.Count -eq 0) { 'No request is waiting' } else { 'Waiting: ' + (($requests | ForEach-Object { $_.code }) -join ', ') }
+        Write-PtFailure "No waiting request has the code '$code'. $waiting. A request lasts about 10 minutes; reload the other PC's page for a new code."
+        return 1
+    }
+    $target = $matching[0]
+    $answer = Invoke-PtLocalApi -Port $port -Method POST -Path "/api/devices/requests/$([System.Uri]::EscapeDataString([string]$target.id))/$action"
+    if ($answer.Status -eq 200 -or $answer.Status -eq 204) {
+        if ($action -eq 'approve') { Write-PtOk "Approved $($target.label) ($($target.code)). Its page connects by itself within a few seconds." }
+        else { Write-PtOk "Denied $($target.label) ($($target.code))." }
+        return 0
+    }
+    if ($answer.Status -eq 404) { Write-PtFailure "The request $($target.code) is no longer waiting (answered or expired)."; return 1 }
+    Write-PtFailure "Portly refused to $action the request (HTTP $($answer.Status))."
+    return 1
+}
+
 function Invoke-PtStart {
     param([AllowEmptyCollection()][string[]]$Options)
     if ($Options.Count -gt 0) { Write-PtFailure 'start takes no options.'; return 2 }
@@ -541,6 +688,10 @@ function Invoke-PtCli {
         'stop' {
             Write-PtCliBanner -RepoRoot $repoRoot -Subtitle 'stop' -Detail 'stop the Portly processes on a port'
             return Invoke-PtStop -Options $rest
+        }
+        'devices' {
+            Write-PtCliBanner -RepoRoot $repoRoot -Subtitle 'devices' -Detail 'other PCs and browsers asking to connect'
+            return Invoke-PtDevices -Options $rest
         }
         'update' {
             $updateDetail = if ($null -ne $release) { 'install the newest release' } else { 'rebuild everything from this checkout' }

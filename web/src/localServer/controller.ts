@@ -35,7 +35,8 @@
  * | healthy, not paired                 | `unpaired`                      | switch → browser              |
  * | healthy, paired, other instanceId   | `other-server` (no token sent)  | switch → browser              |
  * | healthy, paired, pairing accepted   | `connected` → switch → server   | `connected` (*)               |
- * | pairing refused (401)               | `revoked`, compare-and-clear    | `revoked`, clear, → browser   |
+ * | pairing refused (401), twice        | `revoked`, compare-and-clear    | `revoked`, clear, → browser   |
+| pairing refused (401), first time   | as a failed check (below)       | as a failed check (below)     |
  * | pairing check failed (network)      | `absent`                        | `reconnecting`                |
  *
  * (*) Only with the server the page booted with: one paired since in another tab has other data,
@@ -120,6 +121,13 @@ import { validateAppUrl } from './urls.ts';
 
 /** How long a server-backend page keeps reconnecting before it switches to the browser. */
 export const GRACE_MS = 45_000;
+/**
+ * A refused pairing is only believed when the same token is refused again at least this long after the
+ * first refusal (a probe in between answers `pairing-error`, so the status shows reconnecting and nothing
+ * is cleared): one odd 401 (a server restarting, a busy store) must not cost this browser its approval,
+ * which takes someone at the main PC to get back.
+ */
+export const REVOKE_CONFIRM_MS = 20_000;
 /** A probe gives up after this (only when it cannot be waiting for the permission prompt). */
 export const PROBE_TIMEOUT_MS = 5_000;
 /** A probe still unanswered after this may be waiting for the permission prompt. */
@@ -608,6 +616,9 @@ export function createLocalServerController(deps: LocalServerControllerDeps): Hy
     return permission;
   }
 
+  /** The first refusal of the current token (see {@link REVOKE_CONFIRM_MS}). */
+  let firstRefusal: { token: string; at: number } | null = null;
+
   async function execute(current: Probe): Promise<Outcome> {
     const signal = current.abort.signal;
     // A denied permission fails every request at once: nothing to learn from trying.
@@ -638,9 +649,19 @@ export function createLocalServerController(deps: LocalServerControllerDeps): Hy
     const check = checked.result;
     switch (check.kind) {
       case 'ok':
+        firstRefusal = null;
         return { kind: 'connected', info };
-      case 'unpaired':
+      case 'unpaired': {
+        // Not believed on one refusal: the same token must be refused again after REVOKE_CONFIRM_MS.
+        const at = now();
+        if (firstRefusal === null || firstRefusal.token !== paired.token) firstRefusal = { token: paired.token, at };
+        if (at - firstRefusal.at < REVOKE_CONFIRM_MS) {
+          diag('warn', 'pairing refused once; checking again before believing it', { confirmMs: REVOKE_CONFIRM_MS });
+          return { kind: 'pairing-error', info };
+        }
+        firstRefusal = null;
         return { kind: 'revoked', info, token: paired.token, remoteOrigin: paired.remoteOrigin ?? null };
+      }
       case 'error':
         return { kind: 'pairing-error', info };
       case 'aborted':

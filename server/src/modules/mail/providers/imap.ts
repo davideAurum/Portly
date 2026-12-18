@@ -33,6 +33,7 @@ import {
   YAHOO_PRESET,
   type Account,
   type AccountDraft,
+  type MailFolderNode,
   type MailMessage,
 } from '@portly/shared';
 import type { AccountProbe, AccountService } from '../../../context.ts';
@@ -55,6 +56,7 @@ import {
   type ImapJobOutput,
   type ImapPhase,
 } from './imap-session.ts';
+import { orderFolders } from './folders.ts';
 import type { MailAction, MailProvider, StageReporter } from './types.ts';
 
 // The session layer (worker-safe) lives in imap-session.ts; re-exported for existing importers.
@@ -351,9 +353,28 @@ export function createImapProvider(deps: ImapDeps): MailProvider {
     new HttpError(502, 'provider_error', { message: 'The mail server returned an error', accountId: account.id });
 
   return {
-    async list(account, { maxMessages, unreadOnly, folder = 'inbox', signal, onStage }) {
+    async folders(account, signal, onStage) {
+      const output = await session(account, signal, { op: 'folders' }, onStage);
+      if (output.op !== 'folders') throw unexpected(account);
+      const paths = new Set(output.entries.map((e) => e.path));
+      const nodes = output.entries.map<MailFolderNode>((e) => ({
+        id: e.path,
+        name: e.name,
+        parentId: e.parentPath !== null && paths.has(e.parentPath) ? e.parentPath : null,
+        role: e.role,
+        selectable: e.selectable,
+      }));
+      return orderFolders(nodes);
+    },
+
+    async list(account, { maxMessages, unreadOnly, folder = 'inbox', folderId, signal, onStage }) {
       const folders = cachedFolders(account);
-      const output = await session(account, signal, { op: 'list', maxMessages, unreadOnly, folder, folders }, onStage);
+      const output = await session(
+        account,
+        signal,
+        { op: 'list', maxMessages, unreadOnly, folder, ...(folderId === undefined ? {} : { mailboxPath: folderId }), folders },
+        onStage,
+      );
       if (output.op !== 'list') throw unexpected(account);
       rememberFolders(account, folders, output.folders);
       const { mailbox } = output;
@@ -363,7 +384,7 @@ export function createImapProvider(deps: ImapDeps): MailProvider {
         .slice(0, maxMessages)
         .map((f) => (mailbox === null ? null : mapImapMessage(f, account, { path: mailbox.path, uidValidity: mailbox.uidValidity }, now)))
         .filter((m): m is MailMessage => m !== null)
-        .map((m) => (folder === 'inbox' ? m : { ...m, folder }));
+        .map((m) => (folderId !== undefined || folder === 'inbox' ? m : { ...m, folder }));
       return {
         unread: output.unseen ?? messages.filter((m) => m.unread).length,
         messages,

@@ -20,8 +20,8 @@ function devices(overrides: Partial<DevicesResponse> = {}): DevicesResponse {
     remoteOrigin: 'https://pc.tailnet.example',
     tailscaleSignIn: false,
     devices: [
-      { id: 'd1', label: 'Laptop', browser: 'Edge on Windows', scope: 'full', approvedVia: 'main-pc', createdAt: new Date(NOW - 86_400_000).toISOString(), lastUsedAt: new Date(NOW - 60_000).toISOString(), current: false },
-      { id: 'd2', label: 'Desk', browser: 'Chrome on Windows', scope: 'full', approvedVia: 'main-pc', createdAt: new Date(NOW - 3_600_000).toISOString(), lastUsedAt: null, current: true },
+      { id: 'd1', label: 'Laptop', browser: 'Edge on Windows', scope: 'full', approvedVia: 'main-pc', approvedBy: null, createdAt: new Date(NOW - 86_400_000).toISOString(), lastUsedAt: new Date(NOW - 60_000).toISOString(), current: false },
+      { id: 'd2', label: 'Desk', browser: 'Chrome on Windows', scope: 'full', approvedVia: 'main-pc', approvedBy: null, createdAt: new Date(NOW - 3_600_000).toISOString(), lastUsedAt: null, current: true },
     ],
     requests: [
       { id: 'r1', code: 'K7Q-4MP', label: 'Tablet', browser: 'Safari on iOS', scope: 'full', createdAt: new Date(NOW - 30_000).toISOString(), expiresAt: new Date(NOW + 570_000).toISOString() },
@@ -82,7 +82,7 @@ describe('Devices settings', () => {
 
   describe('phones', () => {
     const phoneRequest = { id: 'r2', code: 'P4X-9TW', label: 'Test phone', browser: 'Unknown browser', scope: 'reporter' as const, createdAt: new Date(NOW - 30_000).toISOString(), expiresAt: new Date(NOW + 570_000).toISOString() };
-    const phone = { id: 'd3', label: 'Test phone', browser: 'Unknown browser', scope: 'reporter' as const, approvedVia: 'main-pc' as const, createdAt: new Date(NOW - 86_400_000).toISOString(), lastUsedAt: new Date(NOW - 60_000).toISOString(), current: false };
+    const phone = { id: 'd3', label: 'Test phone', browser: 'Unknown browser', scope: 'reporter' as const, approvedVia: 'main-pc' as const, approvedBy: null, createdAt: new Date(NOW - 86_400_000).toISOString(), lastUsedAt: new Date(NOW - 60_000).toISOString(), current: false };
 
     it('says plainly what a phone asking to connect could do, and approves it like any other', async () => {
       const user = userEvent.setup();
@@ -202,16 +202,30 @@ describe('Devices settings', () => {
     expect(screen.getByText('No other PC is connected')).toBeInTheDocument();
   });
 
-  it('on another PC lists everything but leaves approving to the main PC', async () => {
+  it('on another PC (its own Portly page) approves and denies, but removes only itself', async () => {
     setCapabilitiesForTests(capabilitiesFor(false, 'server', true));
-    renderWithProviders(<DevicesSettings />, { apiMocks: { 'GET /api/devices': () => devices() } });
+    const user = userEvent.setup();
+    const t = renderWithProviders(<DevicesSettings />, {
+      apiMocks: { 'GET /api/devices': () => devices(), 'POST /api/devices/requests/:id/approve': { approved: true } },
+    });
     expect(await screen.findByText('Tablet')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Approve Tablet' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Deny Tablet' })).not.toBeInTheDocument();
-    expect(screen.getByText('Approve on the main PC')).toBeInTheDocument();
-    // Other PCs are managed on the main PC; this PC may only disconnect itself.
+    expect(screen.getByText(/The main PC records that this PC approved it/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Deny Tablet' })).toBeInTheDocument();
+    expect(screen.queryByText('Approve on the main PC')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Approve Tablet' }));
+    await waitFor(() => expect(t.requestsTo('POST /api/devices/requests/r1/approve')).toHaveLength(1));
+    // Removing other PCs stays on the main PC; this PC may only disconnect itself.
     expect(screen.queryByRole('button', { name: 'Remove Laptop' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Disconnect this PC' })).toBeInTheDocument();
+  });
+
+  it('shows which PC approved a device', async () => {
+    setCapabilitiesForTests(capabilitiesFor(false, 'server'));
+    const base = devices();
+    renderWithProviders(<DevicesSettings />, {
+      apiMocks: { 'GET /api/devices': () => ({ ...base, devices: base.devices.map((d) => (d.label === 'Laptop' ? { ...d, approvedBy: 'Desk' } : d)) }) },
+    });
+    expect(await screen.findByText('Approved from Desk')).toBeInTheDocument();
   });
 
   it('on another PC, Disconnect this PC removes its own device and reloads', async () => {

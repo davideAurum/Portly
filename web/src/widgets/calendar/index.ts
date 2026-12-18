@@ -3,6 +3,7 @@ import { CalendarDays } from 'lucide-react';
 import { z } from 'zod';
 import { lazyWithPreload } from '../lazyWidget.ts';
 import type { WidgetDefinition } from '../types.ts';
+import { SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from './sidebarSize.ts';
 
 export const calendarConfigSchema = z.object({
   view: z.enum(['agenda', 'week', 'month']).default('agenda'),
@@ -12,6 +13,8 @@ export const calendarConfigSchema = z.object({
   showDeclined: z.boolean().default(false),
   /** The left sidebar listing calendars by account is open. */
   sidebar: z.boolean().default(false),
+  /** The sidebar's width in px, set by dragging its border. */
+  sidebarWidth: z.number().int().min(SIDEBAR_MIN_WIDTH).max(SIDEBAR_MAX_WIDTH).default(SIDEBAR_DEFAULT_WIDTH),
 });
 export type CalendarConfig = z.output<typeof calendarConfigSchema>;
 

@@ -354,7 +354,8 @@
   min-height: 0;
   margin: 0 calc(var(--pt-space-2) * -1);
   padding: var(--pt-space-2) 0 0;
-  overflow-y: auto;
+  /* Never a scrollbar: the card drops days it has no room for (useFit.ts). */
+  overflow: hidden;
   list-style: none;
   border-top: 1px solid var(--pt-border);
 }
@@ -506,6 +507,20 @@
   display: flex;
   gap: var(--pt-space-2);
   overflow: hidden;
+}
+
+/* ---- Fitting the card's height (useFit.ts, data-fit on the root) ------------ */
+
+.root[data-fit='1'] .details,
+.root[data-fit='2'] .details,
+.root[data-fit='3'] .details,
+.root[data-fit='2'] .feels,
+.root[data-fit='3'] .feels,
+.root[data-fit='2'] .hourPrecip,
+.root[data-fit='3'] .hourPrecip,
+.root[data-fit='2'] .dayStripMin,
+.root[data-fit='3'] .dayStripMin {
+  display: none;
 }
 
 /* ---- Container refinements -------------------------------------------------- */

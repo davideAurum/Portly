@@ -925,7 +925,13 @@ at most 5,000 events / 4 M chars of event text per response, earliest first, `tr
 **Mail** — `GET /api/mail/summary?maxMessages&unreadOnly&accountIds&folders` → `MailAccountSummary[]` (`folders`: a
 comma list of `inbox` (default), `sent`, `drafts`, `spam`, `trash`; each account lists every folder asked for, merged
 newest first, each message carrying its `folder`; `unread` stays the inbox's count, 0 without the inbox; a folder that
-fails or does not exist on an account is empty unless it is the inbox or the only folder) · `POST /api/mail/:accountId/messages/:id/read {read}` ·
+fails or does not exist on an account is empty unless it is the inbox or the only folder; `folder=<accountId>:<folderId>`,
+repeatable up to 50, adds one of the owner's own folders of an account, listed like the others, each message carrying
+`folderId` and `folderName`; ids that are not in that account's folder tree are ignored) ·
+`GET /api/mail/:accountId/folders` → `MailFoldersResponse` (the account's folder tree, parents before children, at most 300
+folders, cached 5 min: Gmail labels nested by their `/` names, Outlook.com `mailFolders` and `childFolders` (6 levels),
+IMAP `LIST` mailboxes; each node has `id` (opaque), `name`, `parentId`, `role` (the system folder it is, or null) and
+`selectable`; 422 when the provider has no folders) · `POST /api/mail/:accountId/messages/:id/read {read}` ·
 `POST /api/mail/:accountId/messages/:id/archive` · `POST /api/mail/:accountId/messages/:id/trash`.
 
 **Feeds** — `GET /api/feeds?url=` → `Feed` (`shared/src/feeds.ts`). Fetched with `safeFetch('public')` (≤ 5 MB,
@@ -991,7 +997,7 @@ not know) · `GET /api/devices/requests/suggestion` [enrollment] → `{label|nul
 in, from the last `X-Forwarded-For` entry through Tailscale on this PC (§20; null from this PC's own page, without
 the header, or when Tailscale cannot say) · `GET /api/devices` [paired] → `{remoteOrigin|null, devices: {id, label, browser, scope, createdAt, lastUsedAt|null,
 current}[], requests: {id, code, label, browser, scope, createdAt, expiresAt}[]}` · `POST /api/devices/requests/:id/approve`
-[same-pc] → `{approved: true}` / 404 · `POST /api/devices/requests/:id/deny` [same-pc] → 204 / 404 ·
+[approver] → `{approved: true}` / 404 · `POST /api/devices/requests/:id/deny` [approver] → 204 / 404 (`approver`: the paired Pages site on this PC and a connected full device on Portly's own page; each device carries `approvedBy`, the name of the PC that approved it, or null) ·
 `DELETE /api/devices/:id` [same-pc] → 204 / 404 · `GET /api/device` [paired] → `{device: {id, label, createdAt}}` for
 the device the gate verified (none → 409 `not_configured`) · `DELETE /api/device` [any-device] → 204 (the device
 disconnects itself; its cookie cleared). Every other route except those listed `samePc()`, `ownPage()`, `reporter()` or local-only
@@ -1526,21 +1532,21 @@ Default staleTime: weather 10 min, calendar 60 s, mail 60 s, todoist 30 s, githu
   when the browser is idle, so the view chunk carries no @dnd-kit). Empty state links to import (`#/settings/bookmarks`).
   Ctrl/middle-click opens a new tab. Bookmarks settings, top to bottom: manage groups; preferences; one import &
   export card (import Chrome/Edge/HTML, export a bookmark HTML file).
-- **Calendar** — config `{view: 'agenda'|'week'|'month', days: 1–14, calendarIds: 'visible'|string[], showDeclined, sidebar}`;
+- **Calendar** — config `{view: 'agenda'|'week'|'month', days: 1–14, calendarIds: 'visible'|string[], showDeclined, sidebar, sidebarWidth: 104–320 px}`;
   agenda default; a collapsible left sidebar (toolbar button, `sidebar`) lists every calendar grouped by account (ICS
   feeds apart) in its color with an eye toggle per calendar and per account; toggles change this widget's `calendarIds`
-  only (back to 'visible' when they match the calendars marked visible), and below 420px the sidebar floats over the view; "now" marker, all-day row, multi-day spans. Event popover: time, location, plain-text description,
+  only (back to 'visible' when they match the calendars marked visible), and below 420px the sidebar floats over the view; its right border is a draggable separator (`widgets/SidebarResizer.tsx`, also arrow keys; the mail sidebar uses it too, `sidebarWidth` 108–320 px) and a row's name is cut with an ellipsis before its eye can leave the sidebar, so nothing scrolls sideways or hides under the view; "now" marker, all-day row, multi-day spans. Event popover: time, location, plain-text description,
   Join (meetingUrl), Open in provider, Edit/Delete when editable. "+" opens EventDialog (title, writable calendar default
   `settings.calendar.defaultCalendarId`, all-day, local start/end, location, description); recurring instances edit the
   single occurrence, with "Edit series in Google/Outlook" linking to htmlUrl. Calendars settings: grouped by account,
   visible toggle, color override, mark read-only, add/edit/remove ICS, sync interval, default calendar, Sync now,
   last error per calendar.
 - **Mail** — config `{accountIds: 'all'|string[], maxMessages: 5–20, unreadOnly, grouping: 'merged'|'byAccount',
-  hiddenAccountIds: string[], sidebarCollapsed, folders: ('inbox'|'sent'|'drafts'|'spam'|'trash')[] (default inbox, at
+  hiddenAccountIds: string[], sidebarCollapsed, sidebarWidth: 108–320 px, customFolders: {accountId: folderId[]} (max 20 per account), folders: ('inbox'|'sent'|'drafts'|'spam'|'trash')[] (default inbox, at
   least one)}`; folder chips above the list toggle which folders every account lists (a request per folder and account, cached
   separately; with several on, rows show their folder; archive only on inbox rows, trash not on trash rows; Gmail maps
-  them to system labels, Outlook.com to its well-known folders, IMAP to RFC 6154 special-use or common names); with two or more accounts (and not at the one-line compact size) a
-  collapsible left sidebar lists them, each with its color, unread count and a visibility switch. Switching one off
+  them to system labels, Outlook.com to its well-known folders, IMAP to RFC 6154 special-use or common names); except at the one-line compact size a
+  collapsible left sidebar lists the accounts (one account too, for its folders; the visibility switch needs two) and each unfolds (chevron) into its own folder tree: the owner's folders as nested checkboxes (system folders have their chips and show only as the way to a folder inside them); a ticked folder is listed with the rest, its rows tagged with its name, and a deleted one is dropped from the selection. The sidebar lists them, each with its color, unread count and a visibility switch. Switching one off
   hides its rows and unread (still fetched, so switching back is instant); the sidebar folds to a rail of dots that
   still toggle; all hidden → "All accounts hidden" + Show all. Both settings persist in the widget config.
   Header shows the total unread of the visible accounts; rows: account color dot, sender, subject, snippet (when available), relative time,
@@ -2522,7 +2528,7 @@ branch in §4.2 step 3). No passwords: the other PC asks (`POST /api/devices/req
 one line) and gets a display code (`K7Q-4MP`, letters and digits that are hard to confuse) and an enrollment cookie
 (`__Host-portly_enroll`; 10 minutes plus the hour the request is retained, so the last poll can still say expired).
 At most 3 requests wait at once (429). The main PC approves or denies from Settings → Devices, on Portly's own page or
-the paired Pages site (`POST /api/devices/requests/:id/approve|deny`, `samePc()`). The other PC polls
+the paired Pages site, and so does any already connected full PC on its own Portly page (`POST /api/devices/requests/:id/approve|deny`, `approver()`; never the Pages site on another PC, never a reporter; the new device records the approving device in `devices.approved_by`, migration 010, and Settings shows "Approved from <PC>"; removing devices stays `samePc()`). Settings → Devices warns "Disconnects in N days unless used" on a device in the last 7 days of its 30-day idle limit. The browser side (`localServer/controller.ts`) believes a refused pairing or device check only when the same token is refused again at least `REVOKE_CONFIRM_MS` (20 s) after the first refusal; until then the status is a failed check (reconnecting/absent) and nothing is cleared, or with `portly devices approve|deny <code>` in a shell on this PC (`scripts/portly.ps1`, `Invoke-PtDevices`: the same two routes on the main port, called as Portly's own page calls them, so a headless main PC needs no Remote Desktop). The other PC polls
 `GET /api/devices/requests/current` every 2 s (10 s hidden): `approved` creates the device on that poll (no secret is ever stored in clear; approval only flips the
 request's status) and answers with the device cookie `__Host-portly_device` (32 random bytes, `Secure; HttpOnly;
 SameSite=Strict; Path=/`, Max-Age 30 days) while clearing the enrollment cookie. The request row stays, marked

@@ -65,6 +65,8 @@ export interface DeviceRecord {
   browser: string;
   scope: DeviceScope;
   approvedVia: DeviceApproval;
+  /** The id of the connected device that approved it, or null (the main PC, or Tailscale sign-in). */
+  approvedBy: string | null;
   /** Epoch ms. */
   createdAt: number;
   /** Epoch ms of the last recorded use (see {@link TOUCH_INTERVAL_MS}), or null. */
@@ -84,6 +86,8 @@ export interface DeviceRequestRecord {
   browser: string;
   scope: DeviceScope;
   approvedVia: DeviceApproval;
+  /** The id of the connected device that approved it, or null (the main PC, or Tailscale sign-in). */
+  approvedBy: string | null;
   createdAt: number;
   expiresAt: number;
   status: DeviceRequestState;
@@ -108,8 +112,11 @@ export interface DeviceStore {
   isExpired(request: DeviceRequestRecord): boolean;
   /** Requests still waiting for approval, oldest first. */
   listRequests(): DeviceRequestRecord[];
-  /** Approves a pending, unexpired request (`via` default `main-pc`); null when there is none with that id in that state. */
-  approve(id: string, via?: DeviceApproval): DeviceRequestRecord | null;
+  /**
+   * Approves a pending, unexpired request (`via` default `main-pc`; `byDevice`: the connected device that
+   * approved it, recorded on the device it becomes); null when there is none with that id in that state.
+   */
+  approve(id: string, via?: DeviceApproval, byDevice?: string): DeviceRequestRecord | null;
   /** Denies a pending request; false when there is none with that id in that state. */
   deny(id: string): boolean;
   /**
@@ -181,6 +188,7 @@ function toDevice(row: Record<string, unknown>): DeviceRecord {
     browser: asString(row.browser),
     scope: toScope(row.scope),
     approvedVia: toApproval(row.approved_via),
+    approvedBy: asNullableString(row.approved_by),
     createdAt: asNumber(row.created_at),
     lastUsedAt: lastUsed === null || lastUsed === undefined ? null : asNumber(lastUsed),
     revokedAt: revokedAt === null || revokedAt === undefined ? null : asNumber(revokedAt),
@@ -202,14 +210,15 @@ function toRequest(row: Record<string, unknown>): DeviceRequestRecord {
     browser: asString(row.browser),
     scope: toScope(row.scope),
     approvedVia: toApproval(row.approved_via),
+    approvedBy: asNullableString(row.approved_by),
     createdAt: asNumber(row.created_at),
     expiresAt: asNumber(row.expires_at),
     status: status === 'approved' || status === 'denied' || status === 'claimed' ? status : 'pending',
   };
 }
 
-const DEVICE_COLUMNS = 'id, label, secret_hash, browser, scope, approved_via, created_at, last_used_at, revoked_at, revoked_by';
-const REQUEST_COLUMNS = 'id, code, label, browser, scope, approved_via, created_at, expires_at, status';
+const DEVICE_COLUMNS = 'id, label, secret_hash, browser, scope, approved_via, approved_by, created_at, last_used_at, revoked_at, revoked_by';
+const REQUEST_COLUMNS = 'id, code, label, browser, scope, approved_via, approved_by, created_at, expires_at, status';
 
 export function createDeviceStore(options: DeviceStoreOptions): DeviceStore {
   const { db, log } = options;
@@ -302,6 +311,7 @@ export function createDeviceStore(options: DeviceStoreOptions): DeviceStore {
         browser: input.browser.slice(0, MAX_BROWSER_SUMMARY),
         scope: input.scope ?? 'full',
         approvedVia: 'main-pc',
+        approvedBy: null,
         createdAt: at,
         expiresAt: at + DEVICE_REQUEST_TTL_MS,
         status: 'pending',
@@ -329,10 +339,10 @@ export function createDeviceStore(options: DeviceStoreOptions): DeviceStore {
       return pendingRequests();
     },
 
-    approve(id, via = 'main-pc') {
+    approve(id, via = 'main-pc', byDevice) {
       const changed = db.run(
-        `UPDATE device_requests SET status = 'approved', approved_via = ? WHERE id = ? AND status = 'pending' AND expires_at >= ?`,
-        [via, id, now()],
+        `UPDATE device_requests SET status = 'approved', approved_via = ?, approved_by = ? WHERE id = ? AND status = 'pending' AND expires_at >= ?`,
+        [via, byDevice ?? null, id, now()],
       ).changes;
       if (changed === 0) return null;
       const row = db.get(`SELECT ${REQUEST_COLUMNS} FROM device_requests WHERE id = ?`, [id]);
@@ -376,6 +386,7 @@ export function createDeviceStore(options: DeviceStoreOptions): DeviceStore {
         browser: request.browser,
         scope: request.scope,
         approvedVia: request.approvedVia,
+        approvedBy: request.approvedBy,
         createdAt: at,
         lastUsedAt: null,
         revokedAt: null,
@@ -397,9 +408,9 @@ export function createDeviceStore(options: DeviceStoreOptions): DeviceStore {
           log?.info('least recently used devices removed to make room', { count: evicted.length, deviceIds: evicted });
         }
         db.run(
-          `INSERT INTO devices (id, label, secret_hash, browser, scope, approved_via, created_at, last_used_at, revoked_at, revoked_by)
-           VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)`,
-          [record.id, record.label, hashSecret(deviceSecret), record.browser, record.scope, record.approvedVia, record.createdAt],
+          `INSERT INTO devices (id, label, secret_hash, browser, scope, approved_via, approved_by, created_at, last_used_at, revoked_at, revoked_by)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL)`,
+          [record.id, record.label, hashSecret(deviceSecret), record.browser, record.scope, record.approvedVia, record.approvedBy, record.createdAt],
         );
         db.run(`UPDATE device_requests SET status = 'claimed', device_id = ? WHERE id = ?`, [record.id, request.id]);
       });

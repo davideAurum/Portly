@@ -63,7 +63,10 @@ After the extension is loaded:
   checks everything, including Portly servers the task did not start, such as a leftover
   development server). `portly stop` stops the Portly processes on Portly's port,
   `portly stop <port>` those on another port and `portly stop --all` every one; other programs
-  are never touched.
+  are never touched. `portly devices` lists the PCs and browsers waiting to connect (each with the
+  code it shows) and the connected ones, and `portly devices approve <code>` or `deny <code>`
+  answers one: it works in a shell on the main PC, over SSH too, so a headless main PC needs no
+  Remote Desktop to approve a device ([other PCs](setup/other-pcs.md)).
 
 **Updating:** **Update** in Settings → About, or `portly update`, installs the newest release: it copies your database to
 `backups\` first, keeps the previous version in `app.previous`, and puts both back if the new one

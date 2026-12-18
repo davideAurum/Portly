@@ -66,7 +66,11 @@
   flex: none;
   flex-direction: column;
   gap: var(--pt-space-1);
-  width: clamp(130px, 38%, 190px);
+  /* The open width comes from the widget (the owner drags the border); a row never grows past it,
+     so a switch cannot end up outside the sidebar. */
+  position: relative;
+  container: mailside / inline-size;
+  width: 160px;
   padding: 2px var(--pt-space-2) var(--pt-space-2);
   border-right: 1px solid var(--pt-border);
   transition: width var(--pt-hover-duration) var(--pt-ease);
@@ -104,10 +108,22 @@
   list-style: none;
 }
 
+/* A narrow sidebar tightens the rows and drops the unread count; the name ends in an ellipsis. */
+@container mailside (max-width: 140px) {
+  .sidebarItem {
+    gap: var(--pt-space-1);
+  }
+
+  .sidebarCount {
+    display: none;
+  }
+}
+
 .sidebarItem {
   display: flex;
   align-items: center;
   gap: var(--pt-space-2);
+  min-width: 0;
   min-height: 30px;
   padding: 0 var(--pt-space-1);
   border-radius: var(--pt-radius-sm);
@@ -175,6 +191,84 @@
 
 .sidebar[data-collapsed='true'] .sidebarItem {
   padding: 0;
+}
+
+/* ---- Folder tree under an account -------------------------------------- */
+
+.unfold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--pt-radius-sm);
+  background: transparent;
+  color: var(--pt-text-muted);
+  cursor: pointer;
+}
+
+.unfold svg {
+  width: 14px;
+  height: 14px;
+}
+
+.unfold:hover {
+  background: var(--pt-hover);
+}
+
+.unfold:focus-visible {
+  outline: 2px solid var(--pt-focus);
+  outline-offset: 1px;
+}
+
+.folderTree {
+  min-width: 0;
+  padding-inline-start: var(--pt-space-3);
+  list-style: none;
+}
+
+.folderList {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.folderRow {
+  min-width: 0;
+}
+
+.folderLabel {
+  display: flex;
+  align-items: center;
+  gap: var(--pt-space-1);
+  min-width: 0;
+  min-height: 24px;
+  font-size: var(--pt-text-xs);
+  color: var(--pt-text);
+  cursor: pointer;
+}
+
+.folderLabel[data-plain='true'] {
+  color: var(--pt-text-muted);
+  cursor: default;
+}
+
+.folderName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folderNote {
+  margin: 0;
+  font-size: var(--pt-text-xs);
+  color: var(--pt-text-muted);
 }
 
 /* ---- Header badge ------------------------------------------------------ */
