@@ -4,6 +4,18 @@ What changed in each version of Portly, newest first. The app's version is the o
 `package.json`. The new-tab extension has its own version (in `extension/manifest.json`) and only
 gets a new one when its own code changes. Each entry names the extension version it ships with.
 
+## 0.2.0-alpha.13 (2026-12-17)
+
+The thirteenth alpha: approving PCs without a screen on the main PC, mail subfolders, and resizable sidebars. Ships with new-tab extension 0.5.4 (unchanged, so no reload of the extension is needed). The update adds one small database migration (the usual backup is made first). None of this has been tried on real PCs or real mailboxes yet.
+
+### Changes
+- **Approve a new PC without going to the main PC's desktop.** `portly devices` lists the waiting requests and the connected PCs, and `portly devices approve <code>` or `deny <code>` decides one, in a shell (for example over SSH) on the main PC. A connected PC that was itself approved on the main PC can also approve or deny from its own Settings → Devices; a PC let in by Tailscale sign-in, or approved by another PC, cannot. The new PC's row says *Approved from <PC>*. Removing PCs still happens on the main PC only.
+- **A warning before a PC is disconnected for lack of use.** A connected PC unused for 23 days shows *Disconnects in N days unless used* in Settings → Devices; opening Portly on it keeps it.
+- **One refusal no longer costs a browser its approval.** The page clears its saved connection only when the same refusal is repeated about 20 seconds later; a single odd answer (a server restarting) is forgiven.
+- **Mail subfolders.** In the mail widget each account unfolds in the sidebar into its own folders (Gmail labels, Outlook.com folders, IMAP mailboxes, nested). Tick one to list it with the rest; its rows carry the folder's name. A single account now has the sidebar too.
+- **Resizable sidebars.** Drag the border of the calendar or mail sidebar (or use the arrow keys on it); the width is saved. Narrow, the names are cut short and the eye icons stay inside, never under the view.
+- **The weather card fits without scroll bars.** When the card is short it drops the wind line, then feels-like and the smaller details, instead of overlapping or scrolling.
+
 ## 0.2.0-alpha.12 (2026-12-12)
 
 The twelfth alpha: one Portly in every browser. A browser that uses your main PC now keeps its data only there, and your Tailscale sign-in can replace approving each PC. Also a Flights widget and `portly stop`. Ships with new-tab extension 0.5.4 (unchanged, so no reload of the extension is needed). Update the main PC soon after the Pages site, so the new shared settings can be saved. None of the one-sign-in changes has been tried on real PCs yet.
