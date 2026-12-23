@@ -10,6 +10,7 @@ The weather widget keeps this device's location. Ships with new-tab extension 0.
 
 ### Changes
 - **The weather widget remembers your location.** It no longer asks you to click **Use my location** again after 6 hours when your browser only allowed it once. After you move, click **Update my location** (the target icon on the widget). Blocking the site in your browser still makes Portly forget the position.
+- **Security updates to two libraries.** `node-html-parser` (which reads imported bookmark files, feeds and event descriptions) moves to 9.0.22, clearing advisories where crafted input could stall or crash it, and `hono` to 4.13.27, whose advisory concerns a hosting service Portly doesn't use.
 
 ## 0.2.0-alpha.13 (2026-12-17)
 

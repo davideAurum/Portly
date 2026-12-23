@@ -1875,7 +1875,11 @@ not run), and the `-DryRun` outputs, and asserts the real task, keys and folders
   handling, Todoist mapping.
 - The production build runs without CSP violations. No automated step covers this: it is checked by hand before
   every release, for both `web/dist` and `web/dist-static` ([Releases](setup/releases.md#cutting-a-release), step 3).
-  Last checked 2026-12-12 on 0.2.0-alpha.12 (60cc4f2, Node 26), in the desktop app's browser pane (Chromium): zero
+  Last checked 2026-12-23 for 0.2.0-alpha.14 (7abd93a plus the library update, Node 26), in the desktop app's browser
+  pane (Chromium): zero CSP violations in both builds, over a widget of every type the build offers (13 and 10, no
+  accounts), every settings section, a bookmark file import, a background upload, and export then import, plus the
+  diagnostic report on the server build; downloads were caught in the page. Before that, 2026-12-12 on
+  0.2.0-alpha.12 (60cc4f2, Node 26), in the same pane: zero
   CSP violations in both builds (served at `/`, not `/portly/`), over a widget of every type the build offers (13 on
   the server build, 10 on the Pages build, no accounts), every settings section, a background upload, and export
   then import; plus the diagnostic report on the server build. Not covered: the Pages build paired with a server, so

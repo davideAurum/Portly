@@ -2095,6 +2095,7 @@ date and the outcome once a row has been run for real.
 | `portly start` stopping a real stale `node serversrcindex.ts` that holds the port (Stop-PtStaleServers, Get-CimInstance and Stop-Process on a real process); only the selection was run, on fake process lists | this commit, 2026-11-17 | the next time a development server is left running | not yet |
 | `publish-release.ps1` publishing the Pages site after a real release (`publish-static.ps1` into the real Pages repository, the release-commit check); only parsed, not run | this commit, 2026-11-17 | the next release | not yet |
 | The kept device location and **Update my location** with a real browser permission prompt (*Allow this time*, then a new tab; a dismissed prompt on Update), and the button on a widget with its header hidden or at the smallest size; only tests with fakes, and the built site in the desktop app's browser pane with a faked position | this commit, 2026-12-23 | the owner's next use of the weather widget | not yet |
+| The updated `node-html-parser` (9.0.22) on real bookmark files, feeds and calendar descriptions, and the provider check with real accounts for 0.2.0-alpha.14; only tests and a made-up bookmark file | this commit, 2026-12-23 | the next `portly update` and use of those widgets | not yet |
 
 ### Closed
 
