@@ -4,9 +4,9 @@ What changed in each version of Portly, newest first. The app's version is the o
 `package.json`. The new-tab extension has its own version (in `extension/manifest.json`) and only
 gets a new one when its own code changes. Each entry names the extension version it ships with.
 
-## Unreleased
+## 0.2.0-alpha.14 (2026-12-23)
 
-The weather widget keeps this device's location. Ships with new-tab extension 0.5.4 (unchanged, so no reload of the extension is needed).
+The weather widget keeps this device's location, and two libraries get security updates. Ships with new-tab extension 0.5.4 (unchanged, so no reload of the extension is needed).
 
 ### Changes
 - **The weather widget remembers your location.** It no longer asks you to click **Use my location** again after 6 hours when your browser only allowed it once. After you move, click **Update my location** (the target icon on the widget). Blocking the site in your browser still makes Portly forget the position.
