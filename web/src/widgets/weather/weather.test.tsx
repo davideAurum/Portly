@@ -6,6 +6,7 @@ import { defaultLocationPatch, defaultUsesDevicePatch, roundCoord, weatherPath }
 import { qk } from '../../api/keys.ts';
 import { WidgetFrameContext, type WidgetFrameContextValue } from '../../grid/WidgetContext.tsx';
 import { Dialog } from '../../ui/Dialog.tsx';
+import { toast } from '../../ui/toast.ts';
 import { settings as makeSettings } from '../../test/fixtures.ts';
 import { createTestQueryClient, mockError, renderWithProviders, type ApiMock } from '../../test/render.tsx';
 import { weatherConfigSchema, type WeatherConfig } from './index.ts';
@@ -440,6 +441,59 @@ describe('weather widget', () => {
       await screen.findByTestId('weather-view');
       expect(geo).not.toHaveBeenCalled();
       expect(requestsTo('GET /api/weather')[0]!.search).toBe('?lat=52.52&lon=13.40');
+    });
+
+    it('keeps a remembered position however old it is', async () => {
+      mockPermission('prompt');
+      window.localStorage.setItem('portly:weather:device-location', JSON.stringify({ lat: 52.52, lon: 13.4, at: NOW.getTime() - 90 * 24 * 60 * 60 * 1000 }));
+      const geo = mockGeolocation(NYC);
+      const { requestsTo } = renderWeather({ config: { useDeviceLocation: true } });
+      await screen.findByTestId('weather-view');
+      expect(geo).not.toHaveBeenCalled();
+      expect(requestsTo('GET /api/weather')[0]!.search).toBe('?lat=52.52&lon=13.40');
+    });
+
+    it('"Update my location" asks the browser for a fresh position', async () => {
+      mockPermission('prompt');
+      window.localStorage.setItem('portly:weather:device-location', JSON.stringify({ lat: 52.52, lon: 13.4, at: NOW.getTime() - 60_000 }));
+      const geo = mockGeolocation(NYC);
+      const { user, requestsTo } = renderWeather({ config: { useDeviceLocation: true }, frame: { actionsTarget: document.body } });
+      await screen.findByTestId('weather-view');
+      await user.click(screen.getByRole('button', { name: 'Update my location' }));
+      await waitFor(() => expect(requestsTo('GET /api/weather').at(-1)!.search).toBe('?lat=40.71&lon=-74.01'));
+      expect(geo).toHaveBeenCalledTimes(1);
+      // A click wants where this device is now, not the browser's cached answer.
+      expect(geo.mock.calls[0]).toEqual([expect.any(Function), expect.any(Function), expect.objectContaining({ maximumAge: 0 })]);
+    });
+
+    it.each([
+      { name: 'the prompt is closed without an answer', code: 1, permission: 'prompt', kept: true },
+      { name: 'the lookup fails', code: 2, permission: 'prompt', kept: true },
+      { name: 'the site is blocked', code: 1, permission: 'denied', kept: false },
+    ] as const)('after "Update my location", when $name', async ({ code, permission, kept }) => {
+      mockPermission('prompt');
+      window.localStorage.setItem('portly:weather:device-location', JSON.stringify({ lat: 52.52, lon: 13.4, at: NOW.getTime() - 60_000 }));
+      mockGeolocation((_success, error) => error(geoError(code)));
+      const { user } = renderWeather({ config: { useDeviceLocation: true }, frame: { actionsTarget: document.body } });
+      await screen.findByTestId('weather-view');
+      mockPermission(permission);
+      const toasted = vi.spyOn(toast, 'error');
+      await user.click(screen.getByRole('button', { name: 'Update my location' }));
+      if (kept) {
+        await waitFor(() => expect(toasted).toHaveBeenCalledWith('Could not update your location.'));
+        expect(screen.getByTestId('weather-view')).toBeInTheDocument();
+        expect(window.localStorage.getItem('portly:weather:device-location')).not.toBeNull();
+      } else {
+        expect(await screen.findByText('Location access is blocked')).toBeInTheDocument();
+        expect(window.localStorage.getItem('portly:weather:device-location')).toBeNull();
+      }
+      toasted.mockRestore();
+    });
+
+    it('offers no "Update my location" for a chosen place', async () => {
+      renderWeather({ config: { location: BERLIN }, frame: { actionsTarget: document.body } });
+      await screen.findByTestId('weather-view');
+      expect(screen.queryByRole('button', { name: 'Update my location' })).toBeNull();
     });
 
     it('asks right away when the user has just turned the device location on', async () => {

@@ -1573,9 +1573,9 @@ Default staleTime: weather 10 min, calendar 60 s, mail 60 s, todoist 30 s, githu
   named by `/api/weather/place` ("Boise", with "Idaho, United States" below it in the large tier) and shown as
   "Current location" until that answers or when it finds nothing; the forecast stays at the device coordinates.
   A page load asks the browser only when `permissions.query({name: 'geolocation'})` says `granted`; otherwise it shows
-  the position remembered for 6 hours, or "Show weather for your location" with a **Use my location** button. Only that
-  button, turning the option on, or Retry may make the browser prompt, so a one-time "Allow this time" does not bring
-  the prompt back with every new tab. Without the Permissions API it asks only when no position is remembered.
+  the remembered position (no expiry), or "Show weather for your location" with a **Use my location** button. Only that
+  button, **Update my location** (shown with the device location; fetches a fresh position), turning the option on, or
+  Retry may make the browser prompt, so a one-time "Allow this time" is enough. Without the Permissions API it asks only when no position is remembered.
 - **Clock** — config `{format: 'inherit'|'12h'|'24h', showSeconds, showDate, greeting, extraZones: {label, tz}[]}`;
   greeting uses `general.userName` and time of day.
 - **RSS feeds** (`feeds`) — config `{feeds: {url, title}[] (≤ 20), maxItems: 3–50, showSummary, showSource}`; one query

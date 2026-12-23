@@ -13,6 +13,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GeoPlace } from '@portly/shared';
+import { toast } from '../../ui/toast.ts';
 import type { WeatherThisPc } from './thisPc.ts';
 
 export type DeviceLocationState =
@@ -112,8 +113,6 @@ export function samePlace(a: GeoPlace | null | undefined, b: GeoPlace | null | u
 // ---------------------------------------------------------------------------
 
 const STORAGE_KEY = 'portly:weather:device-location';
-/** A remembered position is shown immediately (then refreshed) when younger than this. */
-const REMEMBER_MS = 6 * 60 * 60 * 1000;
 /** The browser may answer from its own cache for this long. */
 const MAX_AGE_MS = 30 * 60 * 1000;
 const TIMEOUT_MS = 15_000;
@@ -131,8 +130,9 @@ function round2(value: number): number {
   return rounded === 0 ? 0 : rounded;
 }
 
-function readStored(now: number): StoredPosition | null {
-  if (memoryPosition && now - memoryPosition.at < REMEMBER_MS) return memoryPosition;
+/** The last position this browser gave. It does not expire: a new lookup or a block replaces it. */
+function readStored(): StoredPosition | null {
+  if (memoryPosition) return memoryPosition;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
@@ -142,8 +142,7 @@ function readStored(now: number): StoredPosition | null {
       typeof parsed.lon === 'number' &&
       typeof parsed.at === 'number' &&
       Math.abs(parsed.lat) <= 90 &&
-      Math.abs(parsed.lon) <= 180 &&
-      now - parsed.at < REMEMBER_MS
+      Math.abs(parsed.lon) <= 180
     ) {
       memoryPosition = { lat: parsed.lat, lon: parsed.lon, at: parsed.at };
       return memoryPosition;
@@ -198,15 +197,15 @@ export function allowLocationPrompt(): void {
 /**
  * The device position (rounded to ~1 km) while `enabled`. The browser is asked on page load only
  * when it already has a lasting "Allow" for this site (then the position is refreshed); otherwise
- * a recently remembered position is shown as it is, and without one the state is
+ * the remembered position is shown as it is, however old, and without one the state is
  * `needs-permission` until the user asks (`retry`, or {@link allowLocationPrompt} before turning
- * it on). So a one-time "Allow this time" does not bring the prompt back on every new tab. Without
- * the Permissions API the browser is asked as before. A denial is reported (and forgets the position).
+ * it on). So a one-time "Allow this time" is enough; `retry` fetches a fresh position. Without
+ * the Permissions API the browser is asked as before. A block is reported (and forgets the position).
  */
 export function useDeviceLocation(enabled: boolean): DeviceLocationState & { retry(): void } {
   const [state, setState] = useState<DeviceLocationState>(() => {
     if (!enabled) return { status: 'idle' };
-    const stored = readStored(Date.now());
+    const stored = readStored();
     return stored ? { status: 'ready', ...stored } : { status: 'pending' };
   });
   const [attempt, setAttempt] = useState(0);
@@ -225,11 +224,13 @@ export function useDeviceLocation(enabled: boolean): DeviceLocationState & { ret
       return;
     }
     let cancelled = false;
-    const stored = readStored(Date.now());
+    const stored = readStored();
     if (stored) setState({ status: 'ready', ...stored });
     else if (latest.current.status !== 'ready') setState({ status: 'pending' });
     // A user action (retry, or turning it on) may make the browser ask; a page load may not.
     const interactive = asked.current || promptAllowed;
+    // `retry` wants where the device is now, not the browser's cached answer.
+    const fresh = asked.current;
     asked.current = false;
     promptAllowed = false;
 
@@ -243,19 +244,32 @@ export function useDeviceLocation(enabled: boolean): DeviceLocationState & { ret
         },
         (error) => {
           if (cancelled) return;
-          if (error.code === error.PERMISSION_DENIED) {
+          const forget = (): void => {
             writeStored(null);
             setState({ status: 'denied' });
+          };
+          // Keep showing a remembered position; say so when the user asked, as nothing changes.
+          const keep = (): void => {
+            if (fresh) toast.error('Could not update your location.');
+          };
+          const showing = latest.current.status === 'ready';
+          if (error.code === error.PERMISSION_DENIED) {
+            if (!fresh || !showing) return forget();
+            // A prompt closed without an answer is refused too: only a real block forgets.
+            void geolocationPermission().then((permission) => {
+              if (cancelled) return;
+              if (permission === 'prompt') keep();
+              else forget();
+            });
             return;
           }
-          // Keep showing a remembered position when a refresh merely failed.
-          if (latest.current.status === 'ready') return;
+          if (showing) return keep();
           setState({
             status: 'error',
             message: error.code === error.TIMEOUT ? 'Finding your location took too long.' : 'Your location is not available right now.',
           });
         },
-        { enableHighAccuracy: false, maximumAge: MAX_AGE_MS, timeout: TIMEOUT_MS },
+        { enableHighAccuracy: false, maximumAge: fresh ? 0 : MAX_AGE_MS, timeout: TIMEOUT_MS },
       );
     };
 

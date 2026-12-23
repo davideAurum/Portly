@@ -13,7 +13,7 @@ import { usePlaceName, useWeather } from '../../api/weather.ts';
 import { WidgetActions, useWidgetFrame } from '../../grid/WidgetContext.tsx';
 import { hourCycleFor, resolveLocale } from '../../lib/format.ts';
 import { useNow } from '../../lib/useNow.ts';
-import { Button } from '../../ui/Button.tsx';
+import { Button, IconButton } from '../../ui/Button.tsx';
 import { EmptyState } from '../../ui/EmptyState.tsx';
 import { ExternalLink } from '../../ui/ExternalLink.tsx';
 import { QueryView, StaleIndicator, type QueryViewMeta } from '../../ui/ErrorState.tsx';
@@ -189,6 +189,7 @@ export default function WeatherWidget({ config, setConfig, size }: WidgetProps<W
               placeName={shown.name}
               placeDetail={placeSubtitle(shown)}
               source={resolved.source}
+              onUpdateLocation={resolved.source === 'device' ? device.retry : undefined}
               namedByOsm={shown !== resolved.place}
               config={config}
               general={settings.data?.general}
@@ -210,6 +211,8 @@ interface ViewProps {
   placeName: string;
   placeDetail: string;
   source: LocationSource;
+  /** Set for the device's location: fetch where it is now. */
+  onUpdateLocation?: (() => void) | undefined;
   /** The place name came from OpenStreetMap (Nominatim): show its credit. */
   namedByOsm?: boolean;
   config: WeatherConfig;
@@ -228,7 +231,7 @@ interface Display {
   tempValue(value: number): number;
 }
 
-function WeatherView({ report, meta, placeName, placeDetail, source, namedByOsm = false, config, general, tier, wide = false }: ViewProps) {
+function WeatherView({ report, meta, placeName, placeDetail, source, onUpdateLocation, namedByOsm = false, config, general, tier, wide = false }: ViewProps) {
   const now = useNow(60_000);
   const locale = resolveLocale(general?.locale ?? 'system');
   const hourCycle = hourCycleFor(general?.timeFormat ?? 'system');
@@ -274,6 +277,7 @@ function WeatherView({ report, meta, placeName, placeDetail, source, namedByOsm 
     <div className={styles.root} data-tier={tier} data-wide={wide ? 'true' : undefined} data-fit={fit > 0 ? Math.min(fit, 3) : undefined} data-testid="weather-view">
       <div className={styles.layout} ref={layoutRef}>
         <WidgetActions>
+          {onUpdateLocation ? <IconButton icon={LocateFixed} size="sm" aria-label="Update my location" onClick={onUpdateLocation} /> : null}
           <StaleIndicator updatedAt={meta.updatedAt} error={meta.stale ? meta.error : undefined} always={isOld} onRetry={meta.refetch} />
         </WidgetActions>
 

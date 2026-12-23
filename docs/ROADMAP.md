@@ -2094,6 +2094,7 @@ date and the outcome once a row has been run for real.
 | The question before `npm ci` in `portly update` (a checkout), typed at a real terminal: Enter and n, and `--yes` / `--skip-dependencies` on a real outdated install; only dry runs and the non-interactive self-check ran | this commit, 2026-11-16 | the next `portly update` in the main checkout after a lockfile change | not yet |
 | `portly start` stopping a real stale `node serversrcindex.ts` that holds the port (Stop-PtStaleServers, Get-CimInstance and Stop-Process on a real process); only the selection was run, on fake process lists | this commit, 2026-11-17 | the next time a development server is left running | not yet |
 | `publish-release.ps1` publishing the Pages site after a real release (`publish-static.ps1` into the real Pages repository, the release-commit check); only parsed, not run | this commit, 2026-11-17 | the next release | not yet |
+| The kept device location and **Update my location** with a real browser permission prompt (*Allow this time*, then a new tab; a dismissed prompt on Update), and the button on a widget with its header hidden or at the smallest size; only tests with fakes, and the built site in the desktop app's browser pane with a faked position | this commit, 2026-12-23 | the owner's next use of the weather widget | not yet |
 
 ### Closed
 

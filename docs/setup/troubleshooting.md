@@ -311,8 +311,9 @@ browser can't open a file at all, Portly says so: save it as a JPEG or PNG and t
 ### Weather and your location
 
 The Weather widget asks the browser for your location only when you click **Use my location**
-(or switch on *Use this device's location*). After that it shows the place it remembered, for up
-to 6 hours, and keeps it current only if the browser lets this site use your location for good.
+(or switch on *Use this device's location*). After that it keeps showing the place it remembered,
+and keeps it current only if the browser lets this site use your location for good. Otherwise,
+after you move, click **Update my location** (the target icon at the top of the widget).
 If the widget says *Show weather for your location*, either click **Use my location**, or allow
 location for good: click the icon at the left of the address bar, then **Site settings** →
 **Location** → **Allow**. A fixed city, chosen in the widget's settings (for that widget, or as the

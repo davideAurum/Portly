@@ -4,6 +4,13 @@ What changed in each version of Portly, newest first. The app's version is the o
 `package.json`. The new-tab extension has its own version (in `extension/manifest.json`) and only
 gets a new one when its own code changes. Each entry names the extension version it ships with.
 
+## Unreleased
+
+The weather widget keeps this device's location. Ships with new-tab extension 0.5.4 (unchanged, so no reload of the extension is needed).
+
+### Changes
+- **The weather widget remembers your location.** It no longer asks you to click **Use my location** again after 6 hours when your browser only allowed it once. After you move, click **Update my location** (the target icon on the widget). Blocking the site in your browser still makes Portly forget the position.
+
 ## 0.2.0-alpha.13 (2026-12-17)
 
 The thirteenth alpha: approving PCs without a screen on the main PC, mail subfolders, and resizable sidebars. Ships with new-tab extension 0.5.4 (unchanged, so no reload of the extension is needed). The update adds one small database migration (the usual backup is made first). None of this has been tried on real PCs or real mailboxes yet.
