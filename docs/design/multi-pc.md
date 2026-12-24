@@ -1,6 +1,6 @@
 # Design: using Portly from several PCs, with a login
 
-**Status:** built as [Track B of the ROADMAP](../ROADMAP.md#track-b-multi-pc), beside the phases,
+**Status:** built as [the Multi-PC phase of the ROADMAP](../ROADMAP.md#phase-7--multi-pc),
 on the owner's go of 2026-10-21 (decision D10 asked for one): phases 1 to 3 (server, web, docs and
 scripts) are on main or on their way there; ARCHITECTURE section 20 is now the binding text, this
 document the design and its history; the "later" items (phase 4) stay later, and the real check

@@ -202,7 +202,7 @@ none is planned for the alpha (decided on 2026-10-20). Why a store copy would no
   require the `key` and forbid an `update_url`, because the extension is loaded unpacked and
   updated with the package.
 
-What a store listing would need first (parked in [ROADMAP](../ROADMAP.md#parked-with-reasons)):
+What a store listing would need first (parked in [ROADMAP](../ROADMAP.md#parked-ideas)):
 
 - a launcher that allows several origins: the unpacked ID and one per store;
 - `install-autostart.ps1`, `install.ps1` and `status.ps1` writing and checking those origins, and
