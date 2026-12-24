@@ -84,8 +84,8 @@ use a paired local server ("hybrid mode", ARCHITECTURE section 16).
   enforces this). Prefer releases older than 7 days.
 - In `pwsh` steps use one command per step, because only the last exit code counts.
 - `release.yml` and `static-pages.yml` are manual and publish publicly.
-- Pushes to main start no CI run in this repository (a fault on GitHub's side, ROADMAP 5.7).
-  After pushing, start one with `gh workflow run ci.yml --ref main` and check that it passes.
+- A push to main starts a CI run; a newer one cancels the one still going. After pushing, check that
+  the latest run passes. If none started, use `gh workflow run ci.yml --ref main`.
 
 ## Docs and commits
 - Update README, `docs/SETUP.md`, `docs/setup/*.md`, ARCHITECTURE and the README of the folder
