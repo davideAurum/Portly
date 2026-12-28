@@ -116,6 +116,52 @@ Assert-That -Name 'native-host\launcher.cmd template: @echo off first, one {{NOD
     $templateText -notmatch '(?im)^\s*start\b' -and
     @([System.IO.File]::ReadAllBytes($templatePath) | Where-Object { $_ -gt 127 }).Count -eq 0)
 
+# The repository root's portly.cmd and nexus.repo.json: how nexus puts `portly` on PATH on any PC.
+$rootCmd = Join-Path $repoRoot 'portly.cmd'
+$rootCmdText = if (Test-Path -LiteralPath $rootCmd) { [System.IO.File]::ReadAllText($rootCmd) } else { '' }
+Assert-That -Name 'portly.cmd is ASCII with CRLF line endings' -Condition (
+    $rootCmdText.StartsWith('@echo off') -and $rootCmdText.EndsWith("`r`n") -and $rootCmdText -notmatch '(?<!\r)\n' -and $rootCmdText -notmatch '[^\x00-\x7F]')
+$previousAppData = $env:LOCALAPPDATA
+$previousPreference = $ErrorActionPreference
+$env:LOCALAPPDATA = Join-Path $workDir 'no-launcher'
+$ErrorActionPreference = 'Continue'
+try {
+    $rootHelp = @(& cmd.exe /d /c $rootCmd --help 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    $rootHelpExit = $LASTEXITCODE
+    $null = & cmd.exe /d /c $rootCmd --bogus 2>&1
+    $rootBogusExit = $LASTEXITCODE
+} finally {
+    $env:LOCALAPPDATA = $previousAppData
+    $ErrorActionPreference = $previousPreference
+}
+Assert-That -Name 'portly.cmd runs this checkout''s portly.ps1 and passes its exit code on' -Condition (
+    $rootHelpExit -eq 0 -and $rootHelp.Contains('Usage: portly') -and $rootBogusExit -eq 2) -Detail "$rootHelpExit/$rootBogusExit $rootHelp"
+# cmd.exe looks in the current folder first, so portly.cmd must name system programs by full path.
+$planted = Join-Path $workDir 'planted'
+$null = New-Item -ItemType Directory -Path $planted -Force
+foreach ($name in @('schtasks.cmd', 'powershell.cmd')) {
+    [System.IO.File]::WriteAllText((Join-Path $planted $name), "@echo PLANTED $name`r`n@exit /b 0`r`n", [System.Text.Encoding]::ASCII)
+}
+$previousAppData = $env:LOCALAPPDATA
+$previousPreference = $ErrorActionPreference
+$env:LOCALAPPDATA = Join-Path $workDir 'no-launcher'
+$ErrorActionPreference = 'Continue'
+Push-Location -LiteralPath $planted
+try {
+    $plantedRun = @(& cmd.exe /d /c $rootCmd --help 2>&1 | ForEach-Object { "$_" }) -join "`n"
+} finally {
+    Pop-Location
+    $env:LOCALAPPDATA = $previousAppData
+    $ErrorActionPreference = $previousPreference
+}
+Assert-That -Name 'portly.cmd runs no program from the folder it is called in' -Condition (
+    -not $plantedRun.Contains('PLANTED') -and $plantedRun.Contains('Usage: portly') -and
+    $rootCmdText -notmatch '(?im)^\s*(schtasks|powershell)(\.exe)?\s') -Detail $plantedRun
+$nexusFile = Join-Path $repoRoot 'nexus.repo.json'
+$nexus = if (Test-Path -LiteralPath $nexusFile) { [System.IO.File]::ReadAllText($nexusFile) | ConvertFrom-Json } else { $null }
+Assert-That -Name 'nexus.repo.json names portly.cmd as the portly command and has no setup step' -Condition (
+    (Get-PtProperty (Get-PtProperty (Get-PtProperty $nexus 'commands') 'portly') 'file') -ceq 'portly.cmd' -and $null -eq (Get-PtProperty $nexus 'setup'))
+
 # GitHub Actions: every action pinned to a full commit SHA with its version as a comment
 # (`uses: owner/repo@<40 hex> # vX.Y.Z`); a tag such as @v4 can be moved to other code.
 $workflowDir = Join-Path $repoRoot '.github\workflows'
@@ -1375,6 +1421,213 @@ try {
     Assert-That -Name 'Get-PtPortListeners finds the sockets with no remote end, whatever state Windows reports' -Condition (
         $wrongStates.Count -eq 2 -and @($wrongStates | Where-Object { $_.ProcessId -ne 11 }).Count -eq 0) -Detail "$($wrongStates.Count) listener(s)"
 
+    # -----------------------------------------------------------------------------------------
+    # portly on another PC (lib\Remote.ps1), against the fixture's stand-in for the main PC.
+    Write-Host ''
+    Write-Host 'portly on another PC' -ForegroundColor White
+    . (Join-Path $PSScriptRoot 'lib\Remote.ps1')
+    $remoteAddress = "http://localhost:$($ports.remote)"
+    $fakeValue = 'not-a-real-cookie'
+
+    $goodAddresses = @(
+        @('https://pc.example.ts.net/', 'https://pc.example.ts.net'),
+        @(' HTTPS://PC.example.ts.net:8443 ', 'https://pc.example.ts.net:8443'),
+        @('https://pc.example.ts.net:443', 'https://pc.example.ts.net'),
+        @('http://localhost:5758', 'http://localhost:5758'))
+    $addressProblems = @($goodAddresses | Where-Object { (ConvertTo-PtRemoteAddress $_[0]) -cne $_[1] } | ForEach-Object { "$($_[0]) -> $(ConvertTo-PtRemoteAddress $_[0])" })
+    Assert-That -Name 'ConvertTo-PtRemoteAddress takes https://<host>[:port], with or without a slash, and http://localhost' -Condition ($addressProblems.Count -eq 0) -Detail ($addressProblems -join '; ')
+    $badAddresses = @('pc.example.ts.net', 'http://pc.example.ts.net', 'https://u:p@pc.example.ts.net', 'https://pc.example.ts.net/x', 'https://pc.example.ts.net?q=1', 'https://pc.example.ts.net#x', 'ftp://pc.example.ts.net', '')
+    $addressProblems = @($badAddresses | Where-Object { $null -ne (ConvertTo-PtRemoteAddress $_) })
+    Assert-That -Name 'ConvertTo-PtRemoteAddress refuses a missing https, a path, a query and credentials' -Condition ($addressProblems.Count -eq 0) -Detail ($addressProblems -join '; ')
+
+    $connectionFile = Join-Path $workDir 'remote\connection.json'
+    Assert-That -Name 'Read-PtConnection without a file is nothing' -Condition ($null -eq (Read-PtConnection -Path $connectionFile))
+    Save-PtConnection -Path $connectionFile -Address $remoteAddress -Label 'Fixture command line' -Secret $fakeValue
+    Save-PtConnection -Path $connectionFile -Address $remoteAddress -Label 'Fixture command line' -Secret $fakeValue
+    $saved = Read-PtConnection -Path $connectionFile
+    Assert-That -Name 'Save-PtConnection then Read-PtConnection gives the address, label and device value back' -Condition (
+        $saved.Address -ceq $remoteAddress -and $saved.Label -ceq 'Fixture command line' -and $saved.Secret -ceq $fakeValue -and -not $saved.Problem) -Detail "$($saved.Problem)"
+    Assert-That -Name 'the connection file holds the device value encrypted' -Condition (
+        -not [System.IO.File]::ReadAllText($connectionFile).Contains($fakeValue))
+    $brokenFile = Join-Path $workDir 'remote\broken.json'
+    $brokenProblems = New-Object System.Collections.Generic.List[string]
+    foreach ($content in @('{', "{`"address`":`"$remoteAddress`",`"label`":`"x`",`"secret`":`"00ff`"}", '{}')) {
+        [System.IO.File]::WriteAllText($brokenFile, $content)
+        $broken = Read-PtConnection -Path $brokenFile
+        if ($null -eq $broken -or -not $broken.Problem -or $null -ne $broken.Secret -or -not (Test-Path -LiteralPath $brokenFile)) { $brokenProblems.Add($content) }
+    }
+    Assert-That -Name 'Read-PtConnection reports a file it cannot read (or another user wrote) and leaves it' -Condition ($brokenProblems.Count -eq 0) -Detail ($brokenProblems -join '; ')
+    Remove-PtConnection -Path $brokenFile
+    Assert-That -Name 'Remove-PtConnection removes the file' -Condition (-not (Test-Path -LiteralPath $brokenFile))
+
+    $health = Invoke-PtRemoteApi -Address $remoteAddress -Method GET -Path '/api/health'
+    Assert-That -Name 'Invoke-PtRemoteApi reads an answer' -Condition ($health.Status -eq 200 -and $health.Json.app -eq 'portly') -Detail "$($health.Status)"
+    $nobody = Invoke-PtRemoteApi -Address "http://localhost:$freePort" -Method GET -Path '/api/health' -TimeoutSeconds 5
+    $gateway = Invoke-PtRemoteApi -Address "http://localhost:$($ports.badGateway)" -Method GET -Path '/api/health'
+    Assert-That -Name 'Invoke-PtRemoteApi gives status 0 when nothing answers and keeps an error status' -Condition (
+        $nobody.Status -eq 0 -and $gateway.Status -eq 502) -Detail "$($nobody.Status) / $($gateway.Status)"
+    Assert-That -Name 'Get-PtCookieValue reads one Set-Cookie header' -Condition (
+        (Get-PtCookieValue -SetCookies @('a=1; Path=/', '__Host-portly_device=abc; Secure') -Name '__Host-portly_device') -ceq 'abc' -and
+        $null -eq (Get-PtCookieValue -SetCookies @('__Host-portly_enroll=; Max-Age=0') -Name '__Host-portly_enroll'))
+
+    # Both editions, whichever runs this script: DPAPI and System.Net.Http load differently in each.
+    $remoteProbe = Join-Path $workDir 'remote-probe.ps1'
+    [System.IO.File]::WriteAllLines($remoteProbe, [string[]]@(
+            'param([string]$Scripts, [string]$Path, [string]$Address)',
+            '$ErrorActionPreference = ''Stop''',
+            '. (Join-Path $Scripts ''lib\Common.ps1'')',
+            '. (Join-Path $Scripts ''lib\Remote.ps1'')',
+            'Save-PtConnection -Path $Path -Address $Address -Label ''probe'' -Secret ''not-a-real-cookie''',
+            '$saved = Read-PtConnection -Path $Path',
+            '$answer = Invoke-PtRemoteApi -Address $saved.Address -Method GET -Path ''/api/device'' -Cookie "__Host-portly_device=$($saved.Secret)"',
+            '"$($answer.Status) $($answer.Json.device.id)"'))
+    foreach ($engine in @((Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'),
+            "$((Get-Command -Name 'pwsh.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source)")) {
+        if (-not $engine -or -not (Test-Path -LiteralPath $engine)) { continue }
+        $previousPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $probed = "$(& $engine -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $remoteProbe -Scripts $PSScriptRoot -Path (Join-Path $workDir 'remote\probe.json') -Address $remoteAddress 2>&1)"
+        $ErrorActionPreference = $previousPreference
+        Assert-That -Name "a connection saved and used in $([System.IO.Path]::GetFileNameWithoutExtension($engine))" -Condition ($probed -ceq '200 dev-9') -Detail $probed
+    }
+
+    # A command's output (all streams) and its exit code, the last thing it returns.
+    function Invoke-CheckRemote {
+        param([Parameter(Mandatory)][scriptblock]$Command)
+        $output = @(& $Command *>&1)
+        return [pscustomobject]@{ Code = $output[-1]; Text = (@($output | ForEach-Object { "$_" }) -join "`n") }
+    }
+    $pairFile = Join-Path $workDir 'remote\pair.json'
+    $connected = Invoke-CheckRemote { Invoke-PtConnect -Options @("$remoteAddress/") -Path $pairFile -PollSeconds 0 }
+    $pair = Read-PtConnection -Path $pairFile
+    Assert-That -Name 'portly connect shows the code, waits for approval and saves the connection' -Condition (
+        $connected.Code -eq 0 -and $connected.Text.Contains('ABC-234') -and $connected.Text.Contains('portly devices approve ABC-234') -and
+        $null -ne $pair -and $pair.Secret -ceq $fakeValue -and $pair.Address -ceq $remoteAddress -and
+        $pair.Label -ceq "$env:COMPUTERNAME command line") -Detail $connected.Text
+    Assert-That -Name 'portly connect never prints the device value' -Condition (-not $connected.Text.Contains($fakeValue))
+    $again = Invoke-CheckRemote { Invoke-PtConnect -Options @($remoteAddress) -Path $pairFile -PollSeconds 0 }
+    Assert-That -Name 'portly connect on a connected PC says to disconnect first' -Condition (
+        $again.Code -eq 1 -and $again.Text.Contains('portly disconnect')) -Detail $again.Text
+    Remove-PtConnection -Path $pairFile
+
+    foreach ($case in @(
+            @{ Name = 'denied'; Options = @($remoteAddress, '--name', 'deny me'); Code = 1; Text = 'denied'; HasTask = $false },
+            @{ Name = 'expired'; Options = @($remoteAddress, '--name', 'expire me'); Code = 1; Text = 'expired'; HasTask = $false },
+            @{ Name = 'on a PC with the Portly Server task'; Options = @($remoteAddress); Code = 1; Text = 'runs Portly itself'; HasTask = $true },
+            @{ Name = 'reaching the main port'; Options = @("http://localhost:$($ports.mainPort)"); Code = 1; Text = 'tailscale serve --bg 5758'; HasTask = $false },
+            @{ Name = 'behind a proxy whose Portly is down'; Options = @("http://localhost:$($ports.badGateway)"); Code = 1; Text = 'HTTP 502'; HasTask = $false },
+            @{ Name = 'refused by the gate (a proxy pointed at the main port)'; Options = @("http://localhost:$($ports.gateRefused)"); Code = 1; Text = 'tailscale serve --bg 5758'; HasTask = $false },
+            @{ Name = 'without an address'; Options = @(); Code = 2; Text = 'portly connect https://'; HasTask = $false },
+            @{ Name = 'with two addresses'; Options = @($remoteAddress, $remoteAddress); Code = 2; Text = 'portly connect https://'; HasTask = $false },
+            @{ Name = 'with an unknown option'; Options = @($remoteAddress, '--nope'); Code = 2; Text = "Unknown option '--nope'"; HasTask = $false },
+            @{ Name = 'with an address without https'; Options = @('pc.example.ts.net'); Code = 2; Text = 'https://'; HasTask = $false })) {
+        $result = Invoke-CheckRemote { Invoke-PtConnect -Options $case.Options -Path $pairFile -PollSeconds 0 -HasTask:$case.HasTask }
+        Assert-That -Name "portly connect $($case.Name) stops with exit $($case.Code) and saves nothing" -Condition (
+            $result.Code -eq $case.Code -and $result.Text.Contains($case.Text) -and -not (Test-Path -LiteralPath $pairFile)) -Detail $result.Text
+    }
+
+    $notConnected = Invoke-CheckRemote { Invoke-PtDisconnect -Options @() -Path $pairFile }
+    Assert-That -Name 'portly disconnect without a connection says so' -Condition (
+        $notConnected.Code -eq 0 -and $notConnected.Text.Contains('not connected')) -Detail $notConnected.Text
+    Save-PtConnection -Path $pairFile -Address $remoteAddress -Label 'Fixture command line' -Secret $fakeValue
+    $left = Invoke-CheckRemote { Invoke-PtDisconnect -Options @() -Path $pairFile }
+    Assert-That -Name 'portly disconnect removes the connection' -Condition (
+        $left.Code -eq 0 -and $left.Text.Contains('Disconnected') -and -not $left.Text.Contains('Settings') -and -not (Test-Path -LiteralPath $pairFile)) -Detail $left.Text
+    Save-PtConnection -Path $pairFile -Address "http://localhost:$freePort" -Label 'Fixture command line' -Secret $fakeValue
+    $unreachable = Invoke-CheckRemote { Invoke-PtDisconnect -Options @() -Path $pairFile }
+    Assert-That -Name 'portly disconnect removes the file when the main PC does not answer, and says to remove the device there' -Condition (
+        $unreachable.Code -eq 0 -and $unreachable.Text.Contains('Settings > Devices') -and -not (Test-Path -LiteralPath $pairFile)) -Detail $unreachable.Text
+    [System.IO.File]::WriteAllText($pairFile, '{')
+    $damaged = Invoke-CheckRemote { Invoke-PtDisconnect -Options @() -Path $pairFile }
+    Assert-That -Name 'portly disconnect removes a damaged connection file' -Condition (
+        $damaged.Code -eq 0 -and $damaged.Text.Contains('Settings > Devices') -and -not (Test-Path -LiteralPath $pairFile)) -Detail $damaged.Text
+    $extra = Invoke-CheckRemote { Invoke-PtDisconnect -Options @('now') -Path $pairFile }
+    Assert-That -Name 'portly disconnect takes no options' -Condition ($extra.Code -eq 2) -Detail $extra.Text
+
+    Save-PtConnection -Path $pairFile -Address $remoteAddress -Label 'Fixture command line' -Secret $fakeValue
+    $pair = Read-PtConnection -Path $pairFile
+    $status = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $pair -Options @() }
+    Assert-That -Name 'portly status on a connected PC shows the main PC: address, version, vault, this device, the update and the requests' -Condition (
+        $status.Code -eq 0 -and $status.Text.Contains($remoteAddress) -and $status.Text.Contains('9.9.9-fixture') -and $status.Text.Contains('ready') -and
+        $status.Text.Contains('Fixture command line') -and $status.Text.Contains('1.1.0') -and $status.Text.Contains('1 waiting') -and
+        -not $status.Text.Contains($fakeValue)) -Detail $status.Text
+    $statusOption = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $pair -Options @('--full') }
+    Assert-That -Name 'portly status --full is refused for the main PC' -Condition ($statusOption.Code -eq 2) -Detail $statusOption.Text
+    $gone = [pscustomobject]@{ Address = "http://localhost:$freePort"; Label = 'x'; Secret = $fakeValue; Problem = $null }
+    $down = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $gone -Options @() }
+    Assert-That -Name 'portly status says when the main PC is not reachable' -Condition ($down.Code -eq 1 -and $down.Text.Contains('not reachable')) -Detail $down.Text
+    $stoppedPc = [pscustomobject]@{ Address = "http://localhost:$($ports.badGateway)"; Label = 'x'; Secret = $fakeValue; Problem = $null }
+    $stopped = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $stoppedPc -Options @() }
+    Assert-That -Name 'portly status behind a proxy whose Portly is down says to start it on the main PC' -Condition (
+        $stopped.Code -eq 1 -and $stopped.Text.Contains('not running') -and $stopped.Text.Contains('portly start')) -Detail $stopped.Text
+    # Portly's own 502 (it cannot reach GitHub) carries an error code; a proxy's does not.
+    $ownRefusal = [pscustomobject]@{ Status = 502; Json = ('{"error":{"code":"provider_error","message":"x"}}' | ConvertFrom-Json); SetCookies = @() }
+    $ownText = @(Write-PtRemoteFailure -Response $ownRefusal -Address 'https://pc.example.ts.net' *>&1 | ForEach-Object { "$_" }) -join "`n"
+    Assert-That -Name 'a 502 that Portly itself sent is not reported as Portly not running' -Condition (
+        $ownText.Contains('HTTP 502') -and -not $ownText.Contains('not running')) -Detail $ownText
+    $forgotten = [pscustomobject]@{ Address = $remoteAddress; Label = 'x'; Secret = 'not-a-real-other'; Problem = $null }
+    $dropped = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $forgotten -Options @() }
+    Assert-That -Name 'portly status on a removed device says to disconnect and connect again, and keeps the file' -Condition (
+        $dropped.Code -eq 1 -and $dropped.Text.Contains('portly disconnect') -and $dropped.Text.Contains('portly connect') -and (Test-Path -LiteralPath $pairFile)) -Detail $dropped.Text
+    $damagedPair = [pscustomobject]@{ Address = $null; Label = $null; Secret = $null; Problem = 'The connection file cannot be read.' }
+    $unread = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $damagedPair -Options @() }
+    Assert-That -Name 'portly status with a damaged connection file says to connect again' -Condition (
+        $unread.Code -eq 1 -and $unread.Text.Contains('cannot be read') -and $unread.Text.Contains('portly connect')) -Detail $unread.Text
+
+    $listed = Invoke-CheckRemote { Invoke-PtDevices -Options @() -Connection $pair }
+    Assert-That -Name 'portly devices on a connected PC lists the main PC''s requests' -Condition ($listed.Code -eq 0 -and $listed.Text.Contains('K7Q-4MP')) -Detail $listed.Text
+    $approved = Invoke-CheckRemote { Invoke-PtDevices -Options @('approve', 'k7q4mp') -Connection $pair }
+    Assert-That -Name 'portly devices approve works from a connected PC' -Condition ($approved.Code -eq 0 -and $approved.Text.Contains('Approved Fixture desktop')) -Detail $approved.Text
+    $ported = Invoke-CheckRemote { Invoke-PtDevices -Options @('--port', '5757') -Connection $pair }
+    Assert-That -Name 'portly devices --port is refused on a connected PC' -Condition ($ported.Code -eq 2) -Detail $ported.Text
+    $signedIn = [pscustomobject]@{ Address = $remoteAddress; Label = 'x'; Secret = 'not-a-real-sign-in'; Problem = $null }
+    $notAllowed = Invoke-CheckRemote { Invoke-PtDevices -Options @('deny', 'K7Q-4MP') -Connection $signedIn }
+    Assert-That -Name 'portly devices says who may decide when the main PC refuses' -Condition (
+        $notAllowed.Code -eq 1 -and $notAllowed.Text.Contains('approved on')) -Detail $notAllowed.Text
+    $removedList = Invoke-CheckRemote { Invoke-PtDevices -Options @() -Connection $forgotten }
+    Assert-That -Name 'portly devices on a removed device says to disconnect' -Condition ($removedList.Code -eq 1 -and $removedList.Text.Contains('portly disconnect')) -Detail $removedList.Text
+
+    $planned = Invoke-CheckRemote { Invoke-PtRemoteUpdate -Connection $pair -Options @('--dry-run') -PollSeconds 0 }
+    $untouched = Invoke-PtRemoteApi -Address $remoteAddress -Method GET -Path '/api/update' -Cookie "__Host-portly_device=$fakeValue"
+    Assert-That -Name 'portly update --dry-run names the new version and starts nothing' -Condition (
+        $planned.Code -eq 0 -and $planned.Text.Contains('1.1.0') -and $null -eq $untouched.Json.run) -Detail $planned.Text
+    $unasked = Invoke-CheckRemote { Invoke-PtRemoteUpdate -Connection $pair -Options @() -CanPrompt $false -PollSeconds 0 }
+    Assert-That -Name 'portly update with nobody to ask stops and names --yes' -Condition ($unasked.Code -eq 1 -and $unasked.Text.Contains('--yes')) -Detail $unasked.Text
+    $versioned = Invoke-CheckRemote { Invoke-PtRemoteUpdate -Connection $pair -Options @('--version', '1.0.0') -PollSeconds 0 }
+    Assert-That -Name 'portly update --version is refused for the main PC' -Condition ($versioned.Code -eq 2) -Detail $versioned.Text
+    $updated = Invoke-CheckRemote { Invoke-PtRemoteUpdate -Connection $pair -Options @('--yes') -PollSeconds 0 -TimeoutSeconds 30 }
+    Assert-That -Name 'portly update follows the run across the restart''s dropped connection to done' -Condition (
+        $updated.Code -eq 0 -and $updated.Text.Contains('Portly on the main PC is now 1.1.0')) -Detail $updated.Text
+    $unlucky = [pscustomobject]@{ Address = $remoteAddress; Label = 'x'; Secret = 'not-a-real-rollback'; Problem = $null }
+    $rolled = Invoke-CheckRemote { Invoke-PtRemoteUpdate -Connection $unlucky -Options @('--yes') -PollSeconds 0 -TimeoutSeconds 30 }
+    Assert-That -Name 'portly update reports a rolled-back run with its code' -Condition (
+        $rolled.Code -eq 1 -and $rolled.Text.Contains('rolled-back') -and $rolled.Text.Contains('did_not_start')) -Detail $rolled.Text
+    Remove-PtConnection -Path $pairFile
+
+    # Which PC each command talks to. Connected = a connection file and no Portly Server task.
+    $dispatchProblems = New-Object System.Collections.Generic.List[string]
+    function Test-CheckTarget {
+        param([string[]]$Commands, [bool]$HasFile, [bool]$HasTask, [bool[]]$Checkouts, [string]$Expected, [switch]$Unattended)
+        foreach ($command in $Commands) {
+            foreach ($checkout in $Checkouts) {
+                $got = Resolve-PtCliTarget -Command $command -HasFile $HasFile -HasTask $HasTask -IsCheckout $checkout -Unattended:$Unattended
+                if ($got -cne $Expected) { $dispatchProblems.Add("$command file=$HasFile task=$HasTask checkout=$checkout`: $got, not $Expected") }
+            }
+        }
+    }
+    $either = @($true, $false)
+    Test-CheckTarget -Commands 'status', 'devices', 'update' -HasFile $true -HasTask $false -Checkouts $either -Expected 'remote'
+    Test-CheckTarget -Commands 'status', 'devices', 'update' -HasFile $true -HasTask $true -Checkouts $either -Expected 'local'
+    Test-CheckTarget -Commands 'start' -HasFile $true -HasTask $false -Checkouts $either -Expected 'refuse-start'
+    Test-CheckTarget -Commands 'stop', 'rebuild', 'settings', 'dev', 'release', 'help', 'version' -HasFile $true -HasTask $false -Checkouts $true -Expected 'local'
+    Test-CheckTarget -Commands 'update' -HasFile $false -HasTask $false -Checkouts $true -Expected 'refuse-update'
+    Test-CheckTarget -Commands 'update' -HasFile $false -HasTask $false -Checkouts $false -Expected 'local'
+    Test-CheckTarget -Commands 'update' -HasFile $false -HasTask $true -Checkouts $true -Expected 'local'
+    foreach ($hasFile in $either) {
+        foreach ($hasTask in $either) { Test-CheckTarget -Commands 'update' -HasFile $hasFile -HasTask $hasTask -Checkouts $either -Expected 'local' -Unattended }
+    }
+    Assert-That -Name 'Resolve-PtCliTarget sends each command to this PC or the main PC as the design says' -Condition ($dispatchProblems.Count -eq 0) -Detail ($dispatchProblems -join '; ')
+
     # The installed-like launcher answers "running" for a port where Portly answers.
     $runningDir = Join-Path $workDir 'running\native-host'
     $runningPlan = New-PtNativeHostPlan -RepoRoot $repoRoot -NodeExe $checkNode -ExtensionId $hostId -Destination $runningDir
@@ -1454,11 +1707,15 @@ try {
                 $ErrorActionPreference = 'Continue'
                 $scriptPath = $Script
                 if (-not [System.IO.Path]::IsPathRooted($Script)) { $scriptPath = Join-Path $PSScriptRoot $Script }
+                # portly.ps1 reads the connection file from %LOCALAPPDATA%: not this PC's own.
+                $previousAppData = $env:LOCALAPPDATA
+                if ((Split-Path -Leaf $scriptPath) -eq 'portly.ps1') { $env:LOCALAPPDATA = Join-Path $workDir 'no-connection' }
                 try {
                     $output = & $engine -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $scriptPath @Arguments 2>&1 |
                         ForEach-Object { "$_" }
                     return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Text = ($output -join "`n") }
                 } finally {
+                    $env:LOCALAPPDATA = $previousAppData
                     $ErrorActionPreference = $previous
                 }
             }
@@ -2015,11 +2272,17 @@ try {
                 foreach ($name in @('portly.ps1', 'install-cli.ps1', 'status.ps1')) {
                     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $copy 'scripts')
                 }
+                Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'lib\Remote.ps1') -Destination (Join-Path $copy 'scripts\lib')
             }
             $cliHelp = & $run (Join-Path $updateCopies.plain 'scripts\portly.ps1') @('--help')
             Assert-That -Name 'portly --help prints the usage and exits 0' -Condition (
                 $cliHelp.ExitCode -eq 0 -and $cliHelp.Text.Contains('Usage: portly') -and $cliHelp.Text.Contains('  update ') -and
                 $cliHelp.Text.Contains('--no-publish') -and $cliHelp.Text.IndexOf([char]27) -lt 0) -Detail $cliHelp.Text
+            $cliPairHelp = $cliHelp.Text.Contains('--port <n>') -and $cliHelp.Text.Contains('  connect ') -and $cliHelp.Text.Contains('  disconnect')
+            $cliBadAddress = & $run (Join-Path $updateCopies.plain 'scripts\portly.ps1') @('connect', 'pc.example.ts.net')
+            $cliNotConnected = & $run (Join-Path $updateCopies.plain 'scripts\portly.ps1') @('disconnect')
+            Assert-That -Name 'portly --help lists connect and disconnect, and both reach their code (bad address: 2; nothing to disconnect: 0)' -Condition (
+                $cliPairHelp -and $cliBadAddress.ExitCode -eq 2 -and $cliNotConnected.ExitCode -eq 0 -and $cliNotConnected.Text.Contains('not connected')) -Detail "$($cliBadAddress.Text)`n$($cliNotConnected.Text)"
             $cliUnknown = & $run (Join-Path $updateCopies.plain 'scripts\portly.ps1') @('--bogus')
             $cliBadOption = & $run (Join-Path $updateCopies.plain 'scripts\portly.ps1') @('--rebuild', '--nope')
             Assert-That -Name 'portly rejects an unknown command or option with exit code 2' -Condition (
@@ -2056,6 +2319,7 @@ try {
                     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $updateRepo 'scripts')
                 }
                 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'lib\Common.ps1') -Destination (Join-Path $updateRepo 'scripts\lib')
+                Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'lib\Remote.ps1') -Destination (Join-Path $updateRepo 'scripts\lib')
                 [System.IO.File]::WriteAllText((Join-Path $updateRepo 'package-lock.json'), '{}')
                 $null = & $gitIn $updateRepo @('init', '-q', '-b', 'main')
                 $null = & $gitIn $updateRepo @('config', 'user.email', 'check@example.invalid')
@@ -2079,9 +2343,9 @@ try {
                 Assert-That -Name 'update.ps1 -AllowDirty goes on, with a warning that names the count' -Condition (
                     $updateAllow.ExitCode -eq 0 -and (& $flat $updateAllow.Text).Contains('2 uncommitted change(s) as they are (-AllowDirty)') -and
                     $updateAllow.Text.Contains('[dry run] Building the local page')) -Detail $updateAllow.Text
-                $cliAllow = & $run (Join-Path $updateRepo 'scripts\portly.ps1') @('--update', '--dry-run', '--allow-dirty', '--skip-publish', '--skip-server')
+                $cliAllow = & $run (Join-Path $updateRepo 'scripts\portly.ps1') @('--rebuild', '--dry-run', '--allow-dirty', '--skip-publish', '--skip-server')
                 $cliRefused = & $run (Join-Path $updateRepo 'scripts\portly.ps1') @('--rebuild', '--dry-run', '--skip-publish', '--skip-server')
-                Assert-That -Name 'portly --update --allow-dirty passes it to update.ps1 in a checkout; without it the refusal (exit 1) comes through' -Condition (
+                Assert-That -Name 'portly --rebuild --allow-dirty passes it to update.ps1 in a checkout; without it the refusal (exit 1) comes through' -Condition (
                     $cliAllow.ExitCode -eq 0 -and $cliAllow.Text.Contains('(-AllowDirty)') -and $cliAllow.Text.Contains('[dry run] Building the local page') -and
                     $cliRefused.ExitCode -eq 1 -and (& $flat $cliRefused.Text).Contains('2 uncommitted change(s)')) -Detail "$($cliAllow.Text)`n$($cliRefused.Text)"
             }

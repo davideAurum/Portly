@@ -3,8 +3,20 @@
     The `portly` command (installed on PATH by scripts\install-cli.ps1).
 
 .DESCRIPTION
+    Two kinds of PC. The main PC runs Portly (it has the 'Portly Server' task). A connected PC has
+    no task and has run portly connect: there status, devices and update act on the main PC's
+    Portly (lib\Remote.ps1; docs\design\cli-other-pcs.md), start refuses, and everything else acts
+    on the PC it is typed on.
+
+    portly connect <address> [--name <label>]
+        On another PC: ask the main PC at <address> (https://<pc>.<tailnet>.ts.net) to let this one
+        in, and wait for the approval there.
+    portly disconnect
+        Remove this PC on the main PC and forget the connection.
     portly [status] [--full] [--logs]
         Is Portly running and healthy? (scripts\status.ps1 -View Status). The default command.
+        On a connected PC: is the main PC's Portly reachable, its version and vault, an update
+        and waiting device requests (no options there).
         --full adds how it is set up (port, folders, logs, autostart, extension, Pages, other
         PCs); --logs adds the log tails.
     portly start
@@ -19,8 +31,9 @@
     portly devices [approve <code> | deny <code>] [--port <n>]
         The other PCs and browsers (Settings -> Devices): lists the requests waiting for approval
         (each with the code it shows) and the connected devices; approve or deny a waiting one by
-        its code. Run it on the main PC, so it also works over SSH. It asks the server on this
-        PC's own port (the task's, or --port), with the same trust as Portly's own page here.
+        its code. On the main PC (over SSH too) it asks the server on this PC's own port (the
+        task's, or --port), with the same trust as Portly's own page there. On a connected PC it
+        asks the main PC as this device (no --port).
     portly update [--dry-run] [--version <x>] [--force] [--allow-dirty] [--no-publish]
                   [--yes] [--skip-dependencies]
         Release install: download and install the newest release (or <x>; --force reinstalls)
@@ -28,7 +41,10 @@
         from the code checked out (scripts\update.ps1): dependencies, the local page, the
         server and the GitHub Pages site. Uncommitted changes are refused unless --allow-dirty;
         --no-publish leaves the Pages site alone. Missing or outdated dependencies: asks before
-        npm ci (--yes installs without asking, --skip-dependencies skips them).
+        npm ci (--yes installs without asking, --skip-dependencies skips them). A checkout on a
+        PC without the server task and without a connection is left alone (use rebuild).
+        On a connected PC: update the main PC (release install) after a yes; only --yes and
+        --dry-run.
     portly release [--dry-run] [--skip-build] [--skip-pages] [--yes]
         Git checkout only: builds the release package (scripts\build-release.ps1), then publishes
         it as a GitHub release and publishes the Pages site (scripts\publish-release.ps1). Asks
@@ -54,6 +70,7 @@
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib\Common.ps1')
+. (Join-Path $PSScriptRoot 'lib\Remote.ps1')
 
 # The help: commands, each with its options. Rendered plain or in the theme by Write-PtCliHelp.
 $PortlyCliCommands = @(
@@ -75,12 +92,12 @@ $PortlyCliCommands = @(
             @('--dry-run', 'show what would be stopped, stop nothing'))
     },
     [pscustomobject]@{
-        Name = 'devices'; Args = '[approve|deny <code>]'; Text = @('List the PCs and browsers waiting to connect and the ones connected;', 'approve or deny a waiting one by the code it shows (run it on the main PC, over SSH too).')
+        Name = 'devices'; Args = '[approve|deny <code>]'; Text = @('List the PCs and browsers waiting to connect and the ones connected;', 'approve or deny a waiting one by the code it shows (on the main PC, or a connected one).')
         Options = @(
-            @('--port <n>', 'ask the Portly on port <n> (default: the task''s port)'))
+            , @('--port <n>', 'ask the Portly on port <n> (default: the task''s port)'))
     },
     [pscustomobject]@{
-        Name = 'update'; Args = ''; Text = @('Release install: install the newest release.', 'Git checkout: rebuild everything from the checked-out code.')
+        Name = 'update'; Args = ''; Text = @('Release install: install the newest release.', 'Git checkout: rebuild everything from the checked-out code.', 'Connected PC: update the main PC (--yes, --dry-run only).')
         Options = @(
             @('--dry-run', 'show what would happen, change nothing'),
             @('--version <x>', 'release: install release <x> instead'),
@@ -107,6 +124,15 @@ $PortlyCliCommands = @(
             @('--yes', 'do not ask before publishing (it is public)'))
     },
     [pscustomobject]@{
+        Name = 'connect'; Args = '<address>'; Text = @('On another PC: connect to the main PC''s Portly (approve it there).', 'status, devices and update then act on the main PC.')
+        Options = @(
+            , @('--name <label>', 'the name the main PC lists this PC under'))
+    },
+    [pscustomobject]@{
+        Name = 'disconnect'; Args = ''; Text = @('Forget the main PC and remove this PC there.')
+        Options = @()
+    },
+    [pscustomobject]@{
         Name = 'help'; Args = ''; Text = @('This text.  portly -v shows the version.')
         Options = @()
     }
@@ -119,7 +145,13 @@ function Write-PtCliHelp {
     foreach ($command in $PortlyCliCommands) {
         $first = $true
         foreach ($line in $command.Text) {
-            $label = if ($first) { (Format-PtStyle Teal ('{0,-7}' -f $command.Name) -Bold) + (Format-PtStyle Teal ('{0,-9}' -f $command.Args)) } else { ' ' * 16 }
+            $label = ' ' * 16
+            if ($first) {
+                $name = $command.Name.PadRight(7)
+                $gap = if ($command.Args -and $command.Name.Length -ge 7 -and $command.Args.StartsWith('<')) { ' ' } else { '' }
+                $arguments = "$gap$($command.Args)".PadRight([Math]::Max(0, 16 - $name.Length))
+                $label = (Format-PtStyle Teal $name -Bold) + (Format-PtStyle Teal $arguments)
+            }
             Write-Host ('  ' + $label + ' ' + (Format-PtStyle Sand $line))
             $first = $false
         }
@@ -255,16 +287,16 @@ function Invoke-PtReleaseUpdate {
     }
 }
 
-# portly update in a Git checkout: scripts\update.ps1 with the matching switches.
-function Invoke-PtCheckoutUpdate {
+# The update.ps1 switches for a checkout update's options; $null (after saying why) for a bad one.
+function ConvertTo-PtCheckoutUpdateParameters {
     param([AllowEmptyCollection()][string[]]$Options)
     foreach ($option in $Options) {
         if ($option.ToLowerInvariant() -in '--version', '--force') {
             Write-PtFailure "$option is for a release install; a Git checkout updates from the code checked out (git pull first)."
-            return 2
+            return $null
         }
     }
-    $mapped = ConvertTo-PtCliParameters -Options $Options -Map @{
+    return ConvertTo-PtCliParameters -Options $Options -Map @{
         '--dry-run'      = @{ Name = 'DryRun'; Value = $true }
         '--no-publish'   = @{ Name = 'SkipPublish'; Value = $true }
         '--skip-publish' = @{ Name = 'SkipPublish'; Value = $true }
@@ -273,6 +305,12 @@ function Invoke-PtCheckoutUpdate {
         '--yes'          = @{ Name = 'InstallDependencies'; Value = $true }
         '--skip-dependencies' = @{ Name = 'SkipDependencies'; Value = $true }
     }
+}
+
+# portly update in a Git checkout: scripts\update.ps1 with the matching switches.
+function Invoke-PtCheckoutUpdate {
+    param([AllowEmptyCollection()][string[]]$Options)
+    $mapped = ConvertTo-PtCheckoutUpdateParameters -Options $Options
     if ($null -eq $mapped) { return 2 }
     # The streamed child has no usable console, so the dependency question is asked here.
     if (-not $mapped.ContainsKey('InstallDependencies') -and -not $mapped.ContainsKey('SkipDependencies') -and
@@ -486,9 +524,10 @@ function Format-PtExpiresIn {
 
 # portly devices [approve|deny <code>] [--port <n>]: the other PCs and browsers that ask to connect
 # (Settings -> Devices), from a shell on the main PC, over SSH too. It talks to the server on
-# this PC's own port, the same trust as Portly's own page there.
+# this PC's own port, the same trust as Portly's own page there. With -Connection (a connected PC)
+# it talks to the main PC instead, as this device (lib\Remote.ps1).
 function Invoke-PtDevices {
-    param([AllowEmptyCollection()][string[]]$Options)
+    param([AllowEmptyCollection()][string[]]$Options, $Connection = $null)
     $action = 'list'
     $code = $null
     $port = 0
@@ -518,16 +557,25 @@ function Invoke-PtDevices {
         Write-PtFailure "Give the code the other PC shows, for example: portly devices $action K7Q-4MP"
         return 2
     }
-    if ($port -eq 0) { $port = (Get-PtPortSetting -Scope Task).Port }
-
-    $listing = Invoke-PtLocalApi -Port $port -Method GET -Path '/api/devices'
-    if ($listing.Status -eq 0) {
-        Write-PtFailure "Portly does not answer on port $port. Is it running on this PC? Try: portly start"
-        return 1
-    }
-    if ($listing.Status -ne 200 -or $null -eq $listing.Json) {
-        Write-PtFailure "Portly on port $port refused the device list (HTTP $($listing.Status)). Is this the Portly server?"
-        return 1
+    if ($null -ne $Connection) {
+        if ($port -ne 0) { Write-PtFailure '--port is for this PC''s own Portly; this PC is connected to the main PC.'; return 2 }
+        if (-not (Test-PtConnectionUsable -Connection $Connection)) { return 1 }
+        $listing = Invoke-PtDeviceApi -Connection $Connection -Method GET -Path '/api/devices'
+        if ($listing.Status -ne 200 -or $null -eq $listing.Json) {
+            Write-PtRemoteFailure -Response $listing -Address $Connection.Address
+            return 1
+        }
+    } else {
+        if ($port -eq 0) { $port = (Get-PtPortSetting -Scope Task).Port }
+        $listing = Invoke-PtLocalApi -Port $port -Method GET -Path '/api/devices'
+        if ($listing.Status -eq 0) {
+            Write-PtFailure "Portly does not answer on port $port. Is it running on this PC? Try: portly start"
+            return 1
+        }
+        if ($listing.Status -ne 200 -or $null -eq $listing.Json) {
+            Write-PtFailure "Portly on port $port refused the device list (HTTP $($listing.Status)). Is this the Portly server?"
+            return 1
+        }
     }
     $requests = @(Get-PtProperty $listing.Json 'requests')
     $devices = @(Get-PtProperty $listing.Json 'devices')
@@ -561,7 +609,17 @@ function Invoke-PtDevices {
         return 1
     }
     $target = $matching[0]
-    $answer = Invoke-PtLocalApi -Port $port -Method POST -Path "/api/devices/requests/$([System.Uri]::EscapeDataString([string]$target.id))/$action"
+    $decide = "/api/devices/requests/$([System.Uri]::EscapeDataString([string]$target.id))/$action"
+    if ($null -ne $Connection) {
+        $answer = Invoke-PtDeviceApi -Connection $Connection -Method POST -Path $decide
+        if ($answer.Status -eq 403) {
+            Write-PtFailure "This PC may not $action requests: only the main PC, or a PC approved on it, can. Do it there."
+            return 1
+        }
+        if ($answer.Status -in 0, 401) { Write-PtRemoteFailure -Response $answer -Address $Connection.Address; return 1 }
+    } else {
+        $answer = Invoke-PtLocalApi -Port $port -Method POST -Path $decide
+    }
     if ($answer.Status -eq 200 -or $answer.Status -eq 204) {
         if ($action -eq 'approve') { Write-PtOk "Approved $($target.label) ($($target.code)). Its page connects by itself within a few seconds." }
         else { Write-PtOk "Denied $($target.label) ($($target.code))." }
@@ -570,6 +628,28 @@ function Invoke-PtDevices {
     if ($answer.Status -eq 404) { Write-PtFailure "The request $($target.code) is no longer waiting (answered or expired)."; return 1 }
     Write-PtFailure "Portly refused to $action the request (HTTP $($answer.Status))."
     return 1
+}
+
+# Where a command acts: 'local', 'remote' (the main PC), 'refuse-start' or 'refuse-update'. A PC is
+# connected when it has a connection file and no Portly Server task; if Portly is installed on it
+# later, the task wins. The updater task's own run is always local.
+function Resolve-PtCliTarget {
+    param(
+        [Parameter(Mandatory)][string]$Command,
+        [Parameter(Mandatory)][bool]$HasFile,
+        [Parameter(Mandatory)][bool]$HasTask,
+        [Parameter(Mandatory)][bool]$IsCheckout,
+        [switch]$Unattended
+    )
+    if ($Unattended) { return 'local' }
+    if ($HasFile -and -not $HasTask) {
+        if ($Command -in 'status', 'devices', 'update') { return 'remote' }
+        if ($Command -eq 'start') { return 'refuse-start' }
+        return 'local'
+    }
+    # Without a server task here, rebuilding a checkout is not what "update" from this PC means.
+    if ($Command -eq 'update' -and $IsCheckout -and -not $HasTask) { return 'refuse-update' }
+    return 'local'
 }
 
 function Invoke-PtStart {
@@ -660,7 +740,44 @@ function Invoke-PtCli {
 
     $repoRoot = Get-PtRepoRoot -ScriptRoot $PSScriptRoot
     $release = Get-PtReleaseInfo -RepoRoot $repoRoot
+
+    $target = 'local'
+    $hasFile = $false
+    $hasTask = $false
+    if ($command -in 'status', 'devices', 'update', 'start') {
+        $hasFile = Test-Path -LiteralPath (Get-PtConnectionPath)
+        $hasTask = (Test-PtScheduledTasksAvailable) -and $null -ne (Get-PtTask)
+        $target = Resolve-PtCliTarget -Command $command -HasFile $hasFile -HasTask $hasTask -IsCheckout ($null -eq $release) -Unattended:($rest -contains '--unattended')
+    }
+    if ($target -eq 'refuse-start') {
+        Write-PtFailure 'This PC is connected to the main PC, and Portly there can only be started there: run portly start on the main PC.'
+        return 1
+    }
+    if ($target -eq 'refuse-update') {
+        if ($null -eq (ConvertTo-PtCheckoutUpdateParameters -Options $rest)) { return 2 }
+        Write-PtFailure "No Portly is installed on this PC to update. For the main PC's: portly connect <address>. To rebuild this checkout: portly rebuild."
+        return 1
+    }
+    if ($target -eq 'remote') {
+        $connection = Read-PtConnection -Path (Get-PtConnectionPath)
+        Write-PtCliBanner -RepoRoot $repoRoot -Subtitle $command -Detail 'the main PC''s Portly'
+        switch ($command) {
+            'status' { return Invoke-PtRemoteStatus -Connection $connection -Options $rest }
+            'devices' { return Invoke-PtDevices -Options $rest -Connection $connection }
+            'update' { return Invoke-PtRemoteUpdate -Connection $connection -Options $rest }
+        }
+    }
+
     switch ($command) {
+        'connect' {
+            Write-PtCliBanner -RepoRoot $repoRoot -Subtitle 'connect' -Detail 'connect this PC to the main PC'
+            $installed = (Test-PtScheduledTasksAvailable) -and $null -ne (Get-PtTask)
+            return Invoke-PtConnect -Options $rest -Path (Get-PtConnectionPath) -HasTask:$installed
+        }
+        'disconnect' {
+            Write-PtCliBanner -RepoRoot $repoRoot -Subtitle 'disconnect' -Detail 'forget the main PC'
+            return Invoke-PtDisconnect -Options $rest -Path (Get-PtConnectionPath)
+        }
         'status' {
             $mapped = ConvertTo-PtCliParameters -Options $rest -Map @{
                 '--logs' = @{ Name = 'LogLines'; Value = 30 }
@@ -672,7 +789,10 @@ function Invoke-PtCli {
                 $overall = (Get-PtStatusSnapshot -RepoRoot $repoRoot -Port (Get-PtPortSetting -Scope Process).Port).Overall
                 Write-PtCliBanner -RepoRoot $repoRoot -Subtitle 'status' -State $overall.State -StateText $overall.Text -Detail $overall.Detail
             }
-            return Invoke-PtCliScript -Script 'status.ps1' -Parameters $mapped
+            $code = Invoke-PtCliScript -Script 'status.ps1' -Parameters $mapped
+            if (-not $hasTask -and -not $hasFile) { Write-PtInfo 'To use the main PC''s Portly from this PC: portly connect <address>.' }
+            if ($hasTask -and $hasFile) { Write-PtInfo 'This PC runs Portly itself, so its connection file is ignored (portly disconnect removes it).' }
+            return $code
         }
         { $_ -in 'settings', 'config' } {
             $mapped = ConvertTo-PtCliParameters -Options $rest -Map @{}

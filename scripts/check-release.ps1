@@ -80,10 +80,14 @@ function Invoke-CheckScript {
     $previousPreference = $ErrorActionPreference
     $env:PORTLY_DATA_DIR = $dataDir
     $ErrorActionPreference = 'Continue'
+    # portly.ps1 reads the connection file from %LOCALAPPDATA%: not this PC's own.
+    $previousAppData = $env:LOCALAPPDATA
+    if ((Split-Path -Leaf $Path) -eq 'portly.ps1') { $env:LOCALAPPDATA = Join-Path $dataDir 'no-connection' }
     try {
         $output = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $Path @Arguments 2>&1 | ForEach-Object { "$_" }
         return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Text = ($output -join "`n") }
     } finally {
+        $env:LOCALAPPDATA = $previousAppData
         $env:PORTLY_DATA_DIR = $previousData
         $ErrorActionPreference = $previousPreference
     }
@@ -211,6 +215,8 @@ try {
         (Initialize-PtReleaseLinks -RepoRoot $app) -ieq (Join-Path $app 'node_modules\@portly\shared') -and
         (Test-Junction -Path (Join-Path $app 'node_modules\@portly\shared') -Target (Join-Path $app 'shared')))
 
+    Assert-That -Name 'the package has scripts\lib\Remote.ps1 (portly on another PC)' -Condition (
+        Test-Path -LiteralPath (Join-Path $app 'scripts\lib\Remote.ps1') -PathType Leaf)
     $cli = Join-Path $app 'scripts\portly.ps1'
     $cliVersion = Invoke-CheckScript -Path $cli -Arguments @('--version')
     Assert-That -Name 'the installed portly --version says it is a release install' -Condition (

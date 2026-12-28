@@ -212,6 +212,34 @@ because the Tailscale address and the Pages site keep separate logins. That happ
 - If Portly doesn't come back at all, it needs the main PC.
 - When the extension changes, **Reload** on `chrome://extensions` still has to be done on the main PC.
 
+## The `portly` command on another PC
+
+With the repository cloned on the other PC and Tailscale connected there, the `portly` command can
+look after the main PC without SSH. If you use nexus, it puts it on PATH
+(`nexus add Portly`); without nexus, run `.\portly.cmd` in the clone.
+
+```powershell
+portly connect https://<pc>.<tailnet>.ts.net
+```
+
+It shows a code and waits. On the main PC, approve it in Settings > Devices, or with
+`portly devices approve <code>`. After that, on this PC:
+
+| Command | What it does |
+| --- | --- |
+| `portly status` | Whether the main PC's Portly is reachable, its version and vault, an update, waiting requests. |
+| `portly devices`, `portly devices approve <code>` / `deny <code>` | List and answer device requests. |
+| `portly update` | Start the update on the main PC, after a yes (`--yes`, `--dry-run`). |
+| `portly disconnect` | Remove this PC on the main PC and forget the connection. |
+
+- Starting or stopping the main PC's server, and its logs, still need the main PC itself.
+- It is listed in Settings > Devices like a browser and can do what a connected browser can. Its
+  login is kept in `%LOCALAPPDATA%\Portly-cli`, encrypted for your Windows user; any program you
+  run there could use it. **Remove** on the main PC cuts it off at once.
+- Approving other PCs from here works only if this one was approved on the main PC itself, and not
+  when the main PC signs devices in with Tailscale.
+- Like any device, it is disconnected after 30 days unused: `portly disconnect`, then `connect` again.
+
 ## Using Portly on a phone or tablet
 
 An Android phone or tablet (or any other device with a current browser) connects the same way as

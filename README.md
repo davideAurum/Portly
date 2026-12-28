@@ -222,6 +222,10 @@ and the `portly` command: [scripts/README.md](scripts/README.md). The extension 
 tests also run alone (`node scripts/check-extension.mjs`, `node scripts/check-native-host.mjs`), and
 `node extension/tools/generate-icons.mjs` regenerates the extension icons.
 
+On your other PCs, `portly connect` makes the `portly` command act on the main PC: status, device
+requests and updates ([how](docs/setup/other-pcs.md#the-portly-command-on-another-pc)). `portly.cmd`
+in the repository root runs it from a clone.
+
 ## Configuration
 
 Portly reads its settings from environment variables (`server/src/config.ts`): the port
