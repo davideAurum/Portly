@@ -116,6 +116,31 @@ Assert-That -Name 'native-host\launcher.cmd template: @echo off first, one {{NOD
     $templateText -notmatch '(?im)^\s*start\b' -and
     @([System.IO.File]::ReadAllBytes($templatePath) | Where-Object { $_ -gt 127 }).Count -eq 0)
 
+# The repository root's portly.cmd and nexus.repo.json: how nexus puts `portly` on PATH on any PC.
+$rootCmd = Join-Path $repoRoot 'portly.cmd'
+$rootCmdText = if (Test-Path -LiteralPath $rootCmd) { [System.IO.File]::ReadAllText($rootCmd) } else { '' }
+Assert-That -Name 'portly.cmd is ASCII with CRLF line endings' -Condition (
+    $rootCmdText.StartsWith('@echo off') -and $rootCmdText.EndsWith("`r`n") -and $rootCmdText -notmatch '(?<!\r)\n' -and $rootCmdText -notmatch '[^\x00-\x7F]')
+$previousAppData = $env:LOCALAPPDATA
+$previousPreference = $ErrorActionPreference
+$env:LOCALAPPDATA = Join-Path $workDir 'no-launcher'
+$ErrorActionPreference = 'Continue'
+try {
+    $rootHelp = @(& cmd.exe /d /c $rootCmd --help 2>&1 | ForEach-Object { "$_" }) -join "`n"
+    $rootHelpExit = $LASTEXITCODE
+    $null = & cmd.exe /d /c $rootCmd --bogus 2>&1
+    $rootBogusExit = $LASTEXITCODE
+} finally {
+    $env:LOCALAPPDATA = $previousAppData
+    $ErrorActionPreference = $previousPreference
+}
+Assert-That -Name 'portly.cmd runs this checkout''s portly.ps1 and passes its exit code on' -Condition (
+    $rootHelpExit -eq 0 -and $rootHelp.Contains('Usage: portly') -and $rootBogusExit -eq 2) -Detail "$rootHelpExit/$rootBogusExit $rootHelp"
+$nexusFile = Join-Path $repoRoot 'nexus.repo.json'
+$nexus = if (Test-Path -LiteralPath $nexusFile) { [System.IO.File]::ReadAllText($nexusFile) | ConvertFrom-Json } else { $null }
+Assert-That -Name 'nexus.repo.json names portly.cmd as the portly command and has no setup step' -Condition (
+    (Get-PtProperty (Get-PtProperty (Get-PtProperty $nexus 'commands') 'portly') 'file') -ceq 'portly.cmd' -and $null -eq (Get-PtProperty $nexus 'setup'))
+
 # GitHub Actions: every action pinned to a full commit SHA with its version as a comment
 # (`uses: owner/repo@<40 hex> # vX.Y.Z`); a tag such as @v4 can be moved to other code.
 $workflowDir = Join-Path $repoRoot '.github\workflows'

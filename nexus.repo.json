@@ -1,0 +1,5 @@
+{
+  "nexus": 1,
+  "compatible": true,
+  "commands": { "portly": { "file": "portly.cmd" } }
+}

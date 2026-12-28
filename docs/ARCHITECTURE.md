@@ -390,6 +390,15 @@ stolen approved PC can start an update when one is available, until it is remove
 the remote port leaves other PCs out until someone is at the main PC; a person clicking Update on a bad release, as
 with `portly update` today.
 
+**The `portly` command on another PC is a connected device** (§20, design/cli-other-pcs.md). *Decided 2026-12-27:* it
+is a normal `full` device whose secret is in `%LOCALAPPDATA%\Portly-cli\connection.json`, encrypted with per-user
+DPAPI and sent only to the saved address; a person types the command and confirms an update (or passes `--yes`).
+Accepted: any program running as that Windows user can use the secret to call whatever a connected browser may,
+reading mail and starting an update included. Also accepted: the client runs from a clone, which comes from the same
+GitHub account as the releases, so whoever took that account could publish a bad release and change the client to
+start it the next time it is pulled and run. That needs a pull and a command, not only a new tab, but no click on
+Update. The server still only starts its fixed updater task.
+
 ### 4.2 Request gate (global middleware, `app.use('*', …)`, in this order)
 1. Reject (400) if the raw request path (the target as received, query and fragment cut off; an absolute-form target
    is reduced to its path) does not start with `/`, or contains `//`, `\`, `%2f`, `%5c` (case-insensitive), `%00` or
@@ -410,7 +419,7 @@ with `portly update` today.
    - `oauth-callback` — `GET /api/oauth/:provider/callback`
 
    Route **access** is metadata too (`lib/routes.ts`): `paired()` marks a route the paired Pages site (hybrid mode)
-   and connected devices (other PCs, §20) may call; `samePc()` one the paired Pages site may call but never another
+   and connected devices (other PCs' browsers and their `portly` command, §20) may call; `samePc()` one the paired Pages site may call but never another
    PC (the vault reset, the browser bookmark import, the OAuth start, the OAuth client settings, every pairing route
    but `POST /api/pairings`, approving, denying and removing devices, the diagnostics report); `enrollment()` one anyone on the remote port may call without a device
    cookie (asking for and polling a device request, and the name the connect screen fills in; the Pages site may
@@ -2483,7 +2492,8 @@ cutting a release). This section is the contract. A Git checkout (`scripts/setup
   deleted.
 - **Trust:** the SHA-256 comes from the same release as the package, so it detects corruption, not a
   compromised repository; packages are not code-signed (alpha).
-- **Update button** (design/update-button.md; §10.5 for the card): the server never installs anything. `POST /api/update` (§7) runs `schtasks /run /tn "\Portly Updater"` (§12), whose
+- **Update button** (design/update-button.md; §10.5 for the card; `portly update` on a connected PC starts the same
+  run after a yes, design/cli-other-pcs.md): the server never installs anything. `POST /api/update` (§7) runs `schtasks /run /tn "\Portly Updater"` (§12), whose
   fixed command is `portly --update --unattended`, so the update outlives the server it stops. That adds to
   `install.ps1`: `-OnlyNewer` (anything not newer stops before changing anything, `-Force` included; a port of
   `shared/src/version.ts` with one test table), `-StatusFile` (the stage in closed values only, written in one step, never
@@ -2510,6 +2520,11 @@ may answer `ok: true` on the same port, and is then reported as another program 
 ---
 
 ## 20. Other PCs (one server for several PCs)
+
+Besides a browser, the `portly` command on another PC can be a connected device (`scripts/lib/Remote.ps1`,
+`portly connect`; design/cli-other-pcs.md): a `full` device approved the same way, which reads status, lists and
+answers device requests and starts an update over the remote port. It sends `X-Portly: 1`, its own `Cookie` header
+and no `Origin`, and follows no redirect or proxy. A PC with the **Portly Server** task never acts as one.
 
 Portly runs on one PC, the **main PC**, and listens on loopback only (§4). Other PCs use it through an HTTPS
 reverse proxy the user runs on the main PC (documented: Tailscale Serve, reachable only inside the user's tailnet,

@@ -1,6 +1,6 @@
 # The `portly` command on other PCs
 
-Status: proposed, not built. Date: 2026-12-27.
+Status: built 2026-12-27; a second PC has not tried it (docs/ROADMAP.md). Date: 2026-12-27.
 
 ## Intent
 
