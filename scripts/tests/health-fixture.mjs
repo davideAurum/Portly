@@ -64,6 +64,10 @@ const servers = {
 // The main PC as `portly` on another PC sees it (scripts/lib/Remote.ps1): its remote address. The
 // request and response shapes follow shared/src/devices.ts and shared/src/update.ts.
 const DEVICE_VALUE = 'not-a-real-cookie';
+// Two more devices: one the main PC lets list but not decide (Tailscale sign-in), and one whose
+// update is rolled back.
+const SIGN_IN_VALUE = 'not-a-real-sign-in';
+const ROLLBACK_VALUE = 'not-a-real-rollback';
 let updateRun = null;
 let dropNextUpdate = false;
 
@@ -105,7 +109,8 @@ function remoteHandler(req, res) {
       { 'set-cookie': `__Host-portly_device=${DEVICE_VALUE}; Secure; HttpOnly; Path=/` });
   }
 
-  if (cookies['__Host-portly_device'] !== DEVICE_VALUE) return fail(401, 'login_required');
+  const device = cookies['__Host-portly_device'];
+  if (![DEVICE_VALUE, SIGN_IN_VALUE, ROLLBACK_VALUE].includes(device)) return fail(401, 'login_required');
   if (route === 'GET /api/device') return json(200, { device: { id: 'dev-9', label: 'Fixture command line', createdAt: now } });
   if (route === 'DELETE /api/device') return json(204);
   if (route === 'GET /api/devices') {
@@ -117,6 +122,7 @@ function remoteHandler(req, res) {
     });
   }
   if (/^\/api\/devices\/requests\/req-1\/(approve|deny)$/.test(url) && req.method === 'POST') {
+    if (device === SIGN_IN_VALUE) return fail(403, 'local_only');
     return url.endsWith('approve') ? json(200, { approved: true }) : json(204);
   }
   const status = (run) => ({ availability: 'ready', installed: '1.0.0', latest: '1.1.0', updateAvailable: true, notesUrl: null, checkedAt: now, checkFailed: false, run });
@@ -124,7 +130,8 @@ function remoteHandler(req, res) {
     if (dropNextUpdate) {
       // As while the server restarts: the connection drops, and the next answer has the outcome.
       dropNextUpdate = false;
-      updateRun = { ...updateRun, state: 'done', finishedAt: now };
+      const outcome = device === ROLLBACK_VALUE ? { state: 'rolled-back', code: 'did_not_start' } : { state: 'done' };
+      updateRun = { ...updateRun, ...outcome, finishedAt: now };
       return req.socket.destroy();
     }
     return json(200, status(updateRun));

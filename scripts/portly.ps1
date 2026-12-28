@@ -486,9 +486,10 @@ function Format-PtExpiresIn {
 
 # portly devices [approve|deny <code>] [--port <n>]: the other PCs and browsers that ask to connect
 # (Settings -> Devices), from a shell on the main PC, over SSH too. It talks to the server on
-# this PC's own port, the same trust as Portly's own page there.
+# this PC's own port, the same trust as Portly's own page there. With -Connection (a connected PC)
+# it talks to the main PC instead, as this device (lib\Remote.ps1).
 function Invoke-PtDevices {
-    param([AllowEmptyCollection()][string[]]$Options)
+    param([AllowEmptyCollection()][string[]]$Options, $Connection = $null)
     $action = 'list'
     $code = $null
     $port = 0
@@ -518,16 +519,25 @@ function Invoke-PtDevices {
         Write-PtFailure "Give the code the other PC shows, for example: portly devices $action K7Q-4MP"
         return 2
     }
-    if ($port -eq 0) { $port = (Get-PtPortSetting -Scope Task).Port }
-
-    $listing = Invoke-PtLocalApi -Port $port -Method GET -Path '/api/devices'
-    if ($listing.Status -eq 0) {
-        Write-PtFailure "Portly does not answer on port $port. Is it running on this PC? Try: portly start"
-        return 1
-    }
-    if ($listing.Status -ne 200 -or $null -eq $listing.Json) {
-        Write-PtFailure "Portly on port $port refused the device list (HTTP $($listing.Status)). Is this the Portly server?"
-        return 1
+    if ($null -ne $Connection) {
+        if ($port -ne 0) { Write-PtFailure '--port is for this PC''s own Portly; this PC is connected to the main PC.'; return 2 }
+        if (-not (Test-PtConnectionUsable -Connection $Connection)) { return 1 }
+        $listing = Invoke-PtDeviceApi -Connection $Connection -Method GET -Path '/api/devices'
+        if ($listing.Status -ne 200 -or $null -eq $listing.Json) {
+            Write-PtRemoteFailure -Response $listing -Address $Connection.Address
+            return 1
+        }
+    } else {
+        if ($port -eq 0) { $port = (Get-PtPortSetting -Scope Task).Port }
+        $listing = Invoke-PtLocalApi -Port $port -Method GET -Path '/api/devices'
+        if ($listing.Status -eq 0) {
+            Write-PtFailure "Portly does not answer on port $port. Is it running on this PC? Try: portly start"
+            return 1
+        }
+        if ($listing.Status -ne 200 -or $null -eq $listing.Json) {
+            Write-PtFailure "Portly on port $port refused the device list (HTTP $($listing.Status)). Is this the Portly server?"
+            return 1
+        }
     }
     $requests = @(Get-PtProperty $listing.Json 'requests')
     $devices = @(Get-PtProperty $listing.Json 'devices')
@@ -561,7 +571,17 @@ function Invoke-PtDevices {
         return 1
     }
     $target = $matching[0]
-    $answer = Invoke-PtLocalApi -Port $port -Method POST -Path "/api/devices/requests/$([System.Uri]::EscapeDataString([string]$target.id))/$action"
+    $decide = "/api/devices/requests/$([System.Uri]::EscapeDataString([string]$target.id))/$action"
+    if ($null -ne $Connection) {
+        $answer = Invoke-PtDeviceApi -Connection $Connection -Method POST -Path $decide
+        if ($answer.Status -eq 403) {
+            Write-PtFailure "This PC may not $action requests: only the main PC, or a PC approved on it, can. Do it there."
+            return 1
+        }
+        if ($answer.Status -in 0, 401) { Write-PtRemoteFailure -Response $answer -Address $Connection.Address; return 1 }
+    } else {
+        $answer = Invoke-PtLocalApi -Port $port -Method POST -Path $decide
+    }
     if ($answer.Status -eq 200 -or $answer.Status -eq 204) {
         if ($action -eq 'approve') { Write-PtOk "Approved $($target.label) ($($target.code)). Its page connects by itself within a few seconds." }
         else { Write-PtOk "Denied $($target.label) ($($target.code))." }

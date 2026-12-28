@@ -246,3 +246,151 @@ function Invoke-PtDisconnect {
     if (-not $removed) { Write-PtWarn 'The main PC could not be told. Remove this PC there in Settings > Devices.' }
     return 0
 }
+
+# Says why a request to the main PC did not work.
+function Write-PtRemoteFailure {
+    param([Parameter(Mandatory)]$Response, [Parameter(Mandatory)][string]$Address)
+    if ($Response.Status -eq 0) {
+        Write-PtFailure "Portly on the main PC is not reachable at $Address. Is it on, and is Tailscale connected here?"
+    } elseif ($Response.Status -eq 401) {
+        Write-PtFailure "The main PC no longer knows this PC (removed there, or unused for 30 days). Run portly disconnect, then portly connect $Address."
+    } else {
+        Write-PtFailure "Portly on the main PC did not answer as expected (HTTP $($Response.Status)) at $Address."
+    }
+}
+
+# True when the connection file could be read; else says what to do.
+function Test-PtConnectionUsable {
+    param([Parameter(Mandatory)]$Connection)
+    if (-not $Connection.Problem) { return $true }
+    Write-PtFailure "$($Connection.Problem) Run portly disconnect, then portly connect <address>."
+    return $false
+}
+
+# One request to the main PC as this device.
+function Invoke-PtDeviceApi {
+    param(
+        [Parameter(Mandatory)]$Connection,
+        [Parameter(Mandatory)][string]$Method,
+        [Parameter(Mandatory)][string]$Path,
+        [string]$Body = ''
+    )
+    return Invoke-PtRemoteApi -Address $Connection.Address -Method $Method -Path $Path -Body $Body -Cookie "$PortlyDeviceCookie=$($Connection.Secret)"
+}
+
+# portly status on a connected PC. Exit 0 when the main PC is reachable and knows this PC.
+function Invoke-PtRemoteStatus {
+    param([Parameter(Mandatory)]$Connection, [AllowEmptyCollection()][string[]]$Options)
+    if ($Options.Count -gt 0) {
+        Write-PtFailure "'$($Options[0])' is for this PC's own Portly; on a connected PC, portly status takes no options."
+        return 2
+    }
+    if (-not (Test-PtConnectionUsable -Connection $Connection)) { return 1 }
+    Write-PtSection 'The main PC'
+    Write-PtField 'Address' $Connection.Address
+    $health = Invoke-PtRemoteApi -Address $Connection.Address -Method GET -Path '/api/health'
+    if ($health.Status -ne 200 -or (Get-PtProperty $health.Json 'app') -ne 'portly') {
+        Write-PtRemoteFailure -Response $health -Address $Connection.Address
+        return 1
+    }
+    Write-PtField 'Version' "$(Get-PtProperty $health.Json 'version')"
+    Write-PtField 'Vault' "$(Get-PtProperty $health.Json 'vault')"
+    $self = Invoke-PtDeviceApi -Connection $Connection -Method GET -Path '/api/device'
+    if ($self.Status -ne 200) { Write-PtRemoteFailure -Response $self -Address $Connection.Address; return 1 }
+    Write-PtField 'This PC' "$(Get-PtProperty (Get-PtProperty $self.Json 'device') 'label')"
+    $update = Invoke-PtDeviceApi -Connection $Connection -Method GET -Path '/api/update'
+    if ($update.Status -eq 200) {
+        $text = if (Get-PtProperty $update.Json 'updateAvailable') { "$(Get-PtProperty $update.Json 'latest') is available: portly update" } else { 'none known' }
+        Write-PtField 'Update' $text
+    }
+    $devices = Invoke-PtDeviceApi -Connection $Connection -Method GET -Path '/api/devices'
+    if ($devices.Status -eq 200) {
+        $waiting = @(@(Get-PtProperty $devices.Json 'requests') | Where-Object { $null -ne $_ }).Count
+        $text = if ($waiting -gt 0) { "$waiting waiting for approval: portly devices" } else { 'none waiting' }
+        Write-PtField 'Requests' $text
+    }
+    Write-PtOk 'Portly on the main PC is reachable and this PC is connected.'
+    return 0
+}
+
+# portly update on a connected PC: starts the main PC's own updater (ARCHITECTURE section 18) after
+# a yes, and follows the run across the restart.
+function Invoke-PtRemoteUpdate {
+    param(
+        [Parameter(Mandatory)]$Connection,
+        [AllowEmptyCollection()][string[]]$Options,
+        [double]$PollSeconds = 2,
+        [double]$TimeoutSeconds = 1200,
+        [bool]$CanPrompt = (Test-PtCanPrompt)
+    )
+    $yes = $false
+    $dryRun = $false
+    foreach ($option in $Options) {
+        switch ($option.ToLowerInvariant()) {
+            '--yes' { $yes = $true }
+            '--dry-run' { $dryRun = $true }
+            default {
+                Write-PtFailure "'$option' is not an option for updating the main PC (only --yes and --dry-run)."
+                return 2
+            }
+        }
+    }
+    if (-not (Test-PtConnectionUsable -Connection $Connection)) { return 1 }
+    $answer = Invoke-PtDeviceApi -Connection $Connection -Method GET -Path '/api/update?refresh=1'
+    if ($answer.Status -ne 200) { Write-PtRemoteFailure -Response $answer -Address $Connection.Address; return 1 }
+    $why = switch ("$(Get-PtProperty $answer.Json 'availability')") {
+        'ready' { '' }
+        'checkout' { 'The main PC runs Portly from a Git checkout: update it there (git pull, then portly update).' }
+        'unsupervised' { 'The main PC''s Portly was not started by its task, so it cannot update itself.' }
+        'no-task' { 'The main PC has no Portly Updater task: run scripts\install-autostart.ps1 there.' }
+        default { 'The main PC cannot update itself from here.' }
+    }
+    if ($why) { Write-PtFailure $why; return 1 }
+    $installed = "$(Get-PtProperty $answer.Json 'installed')"
+    $target = "$(Get-PtProperty $answer.Json 'latest')"
+    if (-not (Get-PtProperty $answer.Json 'updateAvailable')) {
+        if (Get-PtProperty $answer.Json 'checkFailed') {
+            Write-PtFailure "The main PC could not check for a newer version (it has $installed). Try again later."
+            return 1
+        }
+        Write-PtOk "The main PC is up to date ($installed)."
+        return 0
+    }
+    if ($dryRun) { Write-PtOk "Dry run: the main PC would be updated from $installed to $target. Nothing was started."; return 0 }
+    if (-not $yes) {
+        if (-not $CanPrompt) { Write-PtFailure "Nobody to ask here: pass --yes to update the main PC to $target."; return 1 }
+        if (-not (Read-PtYesNo -Question "Update the main PC from $installed to $target (its Portly restarts)?")) {
+            Write-PtInfo 'Nothing was changed.'
+            return 0
+        }
+    }
+
+    $started = Invoke-PtDeviceApi -Connection $Connection -Method POST -Path '/api/update' -Body ([pscustomobject]@{ version = $target } | ConvertTo-Json -Compress)
+    if ($started.Status -eq 409) { Write-PtFailure 'The main PC refused: an update is already running, or the version changed. Try again.'; return 1 }
+    if ($started.Status -ne 202) { Write-PtRemoteFailure -Response $started -Address $Connection.Address; return 1 }
+    $runId = "$(Get-PtProperty (Get-PtProperty $started.Json 'run') 'id')"
+    Write-PtInfo "Updating the main PC to $target; its Portly restarts on the way."
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    $last = ''
+    while ($watch.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
+        Start-Sleep -Milliseconds ([int]($PollSeconds * 1000))
+        $now = Invoke-PtDeviceApi -Connection $Connection -Method GET -Path '/api/update'
+        if ($now.Status -eq 401) { Write-PtRemoteFailure -Response $now -Address $Connection.Address; return 1 }
+        # Nothing answering, or a proxy error: the server is restarting.
+        if ($now.Status -ne 200) { continue }
+        $run = Get-PtProperty $now.Json 'run'
+        $state = ''
+        if ($null -ne $run -and "$(Get-PtProperty $run 'id')" -eq $runId) { $state = "$(Get-PtProperty $run 'state')" }
+        if ($state -eq 'done' -or (-not $state -and "$(Get-PtProperty $now.Json 'installed')" -eq $target)) {
+            Write-PtOk "Portly on the main PC is now $target."
+            return 0
+        }
+        if ($state -in 'failed', 'rolled-back') {
+            Write-PtFailure "The update ended as $state ($(Get-PtProperty $run 'code')). The details are in logs\update.log on the main PC."
+            return 1
+        }
+        if ($state -and $state -ne $last) { Write-PtInfo "Update: $state"; $last = $state }
+    }
+    Write-PtFailure 'The update has not finished after 20 minutes. Check with portly status.'
+    return 1
+}

@@ -1497,6 +1497,57 @@ try {
     $extra = Invoke-CheckRemote { Invoke-PtDisconnect -Options @('now') -Path $pairFile }
     Assert-That -Name 'portly disconnect takes no options' -Condition ($extra.Code -eq 2) -Detail $extra.Text
 
+    Save-PtConnection -Path $pairFile -Address $remoteAddress -Label 'Fixture command line' -Secret $fakeValue
+    $pair = Read-PtConnection -Path $pairFile
+    $status = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $pair -Options @() }
+    Assert-That -Name 'portly status on a connected PC shows the main PC: address, version, vault, this device, the update and the requests' -Condition (
+        $status.Code -eq 0 -and $status.Text.Contains($remoteAddress) -and $status.Text.Contains('9.9.9-fixture') -and $status.Text.Contains('ready') -and
+        $status.Text.Contains('Fixture command line') -and $status.Text.Contains('1.1.0') -and $status.Text.Contains('1 waiting') -and
+        -not $status.Text.Contains($fakeValue)) -Detail $status.Text
+    $statusOption = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $pair -Options @('--full') }
+    Assert-That -Name 'portly status --full is refused for the main PC' -Condition ($statusOption.Code -eq 2) -Detail $statusOption.Text
+    $gone = [pscustomobject]@{ Address = "http://localhost:$freePort"; Label = 'x'; Secret = $fakeValue; Problem = $null }
+    $down = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $gone -Options @() }
+    Assert-That -Name 'portly status says when the main PC is not reachable' -Condition ($down.Code -eq 1 -and $down.Text.Contains('not reachable')) -Detail $down.Text
+    $forgotten = [pscustomobject]@{ Address = $remoteAddress; Label = 'x'; Secret = 'not-a-real-other'; Problem = $null }
+    $dropped = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $forgotten -Options @() }
+    Assert-That -Name 'portly status on a removed device says to disconnect and connect again, and keeps the file' -Condition (
+        $dropped.Code -eq 1 -and $dropped.Text.Contains('portly disconnect') -and $dropped.Text.Contains('portly connect') -and (Test-Path -LiteralPath $pairFile)) -Detail $dropped.Text
+    $damagedPair = [pscustomobject]@{ Address = $null; Label = $null; Secret = $null; Problem = 'The connection file cannot be read.' }
+    $unread = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $damagedPair -Options @() }
+    Assert-That -Name 'portly status with a damaged connection file says to connect again' -Condition (
+        $unread.Code -eq 1 -and $unread.Text.Contains('cannot be read') -and $unread.Text.Contains('portly connect')) -Detail $unread.Text
+
+    $listed = Invoke-CheckRemote { Invoke-PtDevices -Options @() -Connection $pair }
+    Assert-That -Name 'portly devices on a connected PC lists the main PC''s requests' -Condition ($listed.Code -eq 0 -and $listed.Text.Contains('K7Q-4MP')) -Detail $listed.Text
+    $approved = Invoke-CheckRemote { Invoke-PtDevices -Options @('approve', 'k7q4mp') -Connection $pair }
+    Assert-That -Name 'portly devices approve works from a connected PC' -Condition ($approved.Code -eq 0 -and $approved.Text.Contains('Approved Fixture desktop')) -Detail $approved.Text
+    $ported = Invoke-CheckRemote { Invoke-PtDevices -Options @('--port', '5757') -Connection $pair }
+    Assert-That -Name 'portly devices --port is refused on a connected PC' -Condition ($ported.Code -eq 2) -Detail $ported.Text
+    $signedIn = [pscustomobject]@{ Address = $remoteAddress; Label = 'x'; Secret = 'not-a-real-sign-in'; Problem = $null }
+    $notAllowed = Invoke-CheckRemote { Invoke-PtDevices -Options @('deny', 'K7Q-4MP') -Connection $signedIn }
+    Assert-That -Name 'portly devices says who may decide when the main PC refuses' -Condition (
+        $notAllowed.Code -eq 1 -and $notAllowed.Text.Contains('approved on')) -Detail $notAllowed.Text
+    $removedList = Invoke-CheckRemote { Invoke-PtDevices -Options @() -Connection $forgotten }
+    Assert-That -Name 'portly devices on a removed device says to disconnect' -Condition ($removedList.Code -eq 1 -and $removedList.Text.Contains('portly disconnect')) -Detail $removedList.Text
+
+    $planned = Invoke-CheckRemote { Invoke-PtRemoteUpdate -Connection $pair -Options @('--dry-run') -PollSeconds 0 }
+    $untouched = Invoke-PtRemoteApi -Address $remoteAddress -Method GET -Path '/api/update' -Cookie "__Host-portly_device=$fakeValue"
+    Assert-That -Name 'portly update --dry-run names the new version and starts nothing' -Condition (
+        $planned.Code -eq 0 -and $planned.Text.Contains('1.1.0') -and $null -eq $untouched.Json.run) -Detail $planned.Text
+    $unasked = Invoke-CheckRemote { Invoke-PtRemoteUpdate -Connection $pair -Options @() -CanPrompt $false -PollSeconds 0 }
+    Assert-That -Name 'portly update with nobody to ask stops and names --yes' -Condition ($unasked.Code -eq 1 -and $unasked.Text.Contains('--yes')) -Detail $unasked.Text
+    $versioned = Invoke-CheckRemote { Invoke-PtRemoteUpdate -Connection $pair -Options @('--version', '1.0.0') -PollSeconds 0 }
+    Assert-That -Name 'portly update --version is refused for the main PC' -Condition ($versioned.Code -eq 2) -Detail $versioned.Text
+    $updated = Invoke-CheckRemote { Invoke-PtRemoteUpdate -Connection $pair -Options @('--yes') -PollSeconds 0 -TimeoutSeconds 30 }
+    Assert-That -Name 'portly update follows the run across the restart''s dropped connection to done' -Condition (
+        $updated.Code -eq 0 -and $updated.Text.Contains('Portly on the main PC is now 1.1.0')) -Detail $updated.Text
+    $unlucky = [pscustomobject]@{ Address = $remoteAddress; Label = 'x'; Secret = 'not-a-real-rollback'; Problem = $null }
+    $rolled = Invoke-CheckRemote { Invoke-PtRemoteUpdate -Connection $unlucky -Options @('--yes') -PollSeconds 0 -TimeoutSeconds 30 }
+    Assert-That -Name 'portly update reports a rolled-back run with its code' -Condition (
+        $rolled.Code -eq 1 -and $rolled.Text.Contains('rolled-back') -and $rolled.Text.Contains('did_not_start')) -Detail $rolled.Text
+    Remove-PtConnection -Path $pairFile
+
     # The installed-like launcher answers "running" for a port where Portly answers.
     $runningDir = Join-Path $workDir 'running\native-host'
     $runningPlan = New-PtNativeHostPlan -RepoRoot $repoRoot -NodeExe $checkNode -ExtensionId $hostId -Destination $runningDir
