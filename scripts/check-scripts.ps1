@@ -136,6 +136,27 @@ try {
 }
 Assert-That -Name 'portly.cmd runs this checkout''s portly.ps1 and passes its exit code on' -Condition (
     $rootHelpExit -eq 0 -and $rootHelp.Contains('Usage: portly') -and $rootBogusExit -eq 2) -Detail "$rootHelpExit/$rootBogusExit $rootHelp"
+# cmd.exe looks in the current folder first, so portly.cmd must name system programs by full path.
+$planted = Join-Path $workDir 'planted'
+$null = New-Item -ItemType Directory -Path $planted -Force
+foreach ($name in @('schtasks.cmd', 'powershell.cmd')) {
+    [System.IO.File]::WriteAllText((Join-Path $planted $name), "@echo PLANTED $name`r`n@exit /b 0`r`n", [System.Text.Encoding]::ASCII)
+}
+$previousAppData = $env:LOCALAPPDATA
+$previousPreference = $ErrorActionPreference
+$env:LOCALAPPDATA = Join-Path $workDir 'no-launcher'
+$ErrorActionPreference = 'Continue'
+Push-Location -LiteralPath $planted
+try {
+    $plantedRun = @(& cmd.exe /d /c $rootCmd --help 2>&1 | ForEach-Object { "$_" }) -join "`n"
+} finally {
+    Pop-Location
+    $env:LOCALAPPDATA = $previousAppData
+    $ErrorActionPreference = $previousPreference
+}
+Assert-That -Name 'portly.cmd runs no program from the folder it is called in' -Condition (
+    -not $plantedRun.Contains('PLANTED') -and $plantedRun.Contains('Usage: portly') -and
+    $rootCmdText -notmatch '(?im)^\s*(schtasks|powershell)(\.exe)?\s') -Detail $plantedRun
 $nexusFile = Join-Path $repoRoot 'nexus.repo.json'
 $nexus = if (Test-Path -LiteralPath $nexusFile) { [System.IO.File]::ReadAllText($nexusFile) | ConvertFrom-Json } else { $null }
 Assert-That -Name 'nexus.repo.json names portly.cmd as the portly command and has no setup step' -Condition (
