@@ -328,6 +328,7 @@ function Invoke-PtRemoteUpdate {
         [AllowEmptyCollection()][string[]]$Options,
         [double]$PollSeconds = 2,
         [double]$TimeoutSeconds = 1200,
+        [double]$RevokeSeconds = 20,
         [bool]$CanPrompt = (Test-PtCanPrompt)
     )
     $yes = $false
@@ -373,16 +374,28 @@ function Invoke-PtRemoteUpdate {
     }
 
     $started = Invoke-PtDeviceApi -Connection $Connection -Method POST -Path '/api/update' -Body ([pscustomobject]@{ version = $target } | ConvertTo-Json -Compress)
-    if ($started.Status -eq 409) { Write-PtFailure 'The main PC refused: an update is already running, or the version changed. Try again.'; return 1 }
+    # A refusal Portly explains itself (a changed version, its task, GitHub out of reach).
+    $reason = "$(Get-PtProperty (Get-PtProperty $started.Json 'error') 'message')" -replace '\p{C}', ''
+    if ($started.Status -in 409, 502 -and $reason) { Write-PtFailure "The main PC did not start the update: $reason"; return 1 }
     if ($started.Status -ne 202) { Write-PtRemoteFailure -Response $started -Address $Connection.Address; return 1 }
     $runId = "$(Get-PtProperty (Get-PtProperty $started.Json 'run') 'id')"
     Write-PtInfo "Updating the main PC to $target; its Portly restarts on the way."
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     $last = ''
+    $refusedAt = $null
     while ($watch.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
         Start-Sleep -Milliseconds ([int]($PollSeconds * 1000))
         $now = Invoke-PtDeviceApi -Connection $Connection -Method GET -Path '/api/update'
-        if ($now.Status -eq 401) { Write-PtRemoteFailure -Response $now -Address $Connection.Address; return 1 }
+        # One refusal can come from a restart, so only one that lasts counts (as in the web app).
+        if ($now.Status -eq 401) {
+            if ($null -ne $refusedAt -and $watch.Elapsed.TotalSeconds - $refusedAt -ge $RevokeSeconds) {
+                Write-PtRemoteFailure -Response $now -Address $Connection.Address
+                return 1
+            }
+            if ($null -eq $refusedAt) { $refusedAt = $watch.Elapsed.TotalSeconds }
+            continue
+        }
+        $refusedAt = $null
         # Nothing answering, or a proxy error: the server is restarting.
         if ($now.Status -ne 200) { continue }
         $run = Get-PtProperty $now.Json 'run'

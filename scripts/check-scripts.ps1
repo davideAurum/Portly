@@ -1602,7 +1602,74 @@ try {
     $rolled = Invoke-CheckRemote { Invoke-PtRemoteUpdate -Connection $unlucky -Options @('--yes') -PollSeconds 0 -TimeoutSeconds 30 }
     Assert-That -Name 'portly update reports a rolled-back run with its code' -Condition (
         $rolled.Code -eq 1 -and $rolled.Text.Contains('rolled-back') -and $rolled.Text.Contains('did_not_start')) -Detail $rolled.Text
+    $results = @{}
+    foreach ($kind in 'busy', 'offline', 'flaky', 'revoked') {
+        $device = [pscustomobject]@{ Address = $remoteAddress; Label = 'x'; Secret = "not-a-real-$kind"; Problem = $null }
+        $results[$kind] = Invoke-CheckRemote { Invoke-PtRemoteUpdate -Connection $device -Options @('--yes') -PollSeconds 0 -TimeoutSeconds 30 -RevokeSeconds 0 }
+    }
+    Assert-That -Name 'portly update passes on why the main PC would not start it' -Condition (
+        $results.busy.Code -eq 1 -and $results.busy.Text.Contains('would not start the Portly Updater task')) -Detail $results.busy.Text
+    Assert-That -Name 'portly update says when the main PC cannot reach GitHub' -Condition (
+        $results.offline.Code -eq 1 -and $results.offline.Text.Contains('Could not reach GitHub')) -Detail $results.offline.Text
+    Assert-That -Name 'portly update carries on past one refusal while the main PC restarts' -Condition (
+        $results.flaky.Code -eq 0 -and $results.flaky.Text.Contains('is now 1.1.0')) -Detail $results.flaky.Text
+    Assert-That -Name 'portly update stops when the main PC keeps refusing this PC' -Condition (
+        $results.revoked.Code -eq 1 -and $results.revoked.Text.Contains('portly disconnect')) -Detail $results.revoked.Text
     Remove-PtConnection -Path $pairFile
+
+    # Invoke-PtCli itself. Everything that would act on this PC is replaced, so it only returns 77.
+    $wiringData = Join-Path $workDir 'wiring'
+    $wired = & {
+        function Get-PtRepoRoot { param($ScriptRoot) return $repoRoot }
+        function Invoke-PtCliScript { param($Script, $Parameters) return 77 }
+        function Invoke-PtCheckoutUpdate { param($Options) return 77 }
+        function Invoke-PtReleaseUpdate { param($RepoRoot, $Info, $Options) return 77 }
+        function Invoke-PtStart { param($Options) return 77 }
+        $script:checkHasTask = $false
+        function Test-PtServerTaskInstalled { return $script:checkHasTask }
+        function Invoke-CheckCli {
+            param([string[]]$Line)
+            try { return Invoke-CheckRemote { Invoke-PtCli -CliArgs $Line } }
+            catch { return [pscustomobject]@{ Code = -1; Text = $_.Exception.Message } }
+        }
+        $previousAppData = $env:LOCALAPPDATA
+        $env:LOCALAPPDATA = $wiringData
+        try {
+            $seen = @{}
+            $seen.bare = Invoke-CheckCli -Line 'update'
+            Save-PtConnection -Path (Get-PtConnectionPath) -Address $remoteAddress -Label 'x' -Secret $fakeValue
+            $seen.status = Invoke-CheckCli -Line 'status'
+            $seen.devices = Invoke-CheckCli -Line 'devices'
+            $seen.planned = Invoke-CheckCli -Line 'update', '--dry-run'
+            $seen.start = Invoke-CheckCli -Line 'start'
+            $script:checkHasTask = $true
+            $seen.host = Invoke-CheckCli -Line 'devices', '--port', "$freePort"
+            $script:checkHasTask = $false
+            function Read-PtConnection { param($Path) return $null }
+            $seen.vanished = Invoke-CheckCli -Line 'update'
+            Remove-Item -LiteralPath (Get-PtConnectionPath) -Force
+            $null = New-Item -ItemType Directory -Path (Get-PtConnectionPath)
+            $seen.folder = Invoke-CheckCli -Line 'update'
+            function Get-PtConnectionPath { throw 'the updater must not look for a connection' }
+            $seen.unattended = Invoke-CheckCli -Line 'update', '--unattended'
+            return $seen
+        } finally { $env:LOCALAPPDATA = $previousAppData }
+    }
+    Assert-That -Name 'Invoke-PtCli sends a connected PC''s status, devices and update to the main PC' -Condition (
+        $wired.status.Code -eq 0 -and $wired.status.Text.Contains('The main PC') -and
+        $wired.devices.Code -eq 0 -and $wired.devices.Text.Contains('K7Q-4MP') -and
+        $wired.planned.Code -eq 0 -and $wired.planned.Text.Contains('Dry run')) -Detail "$($wired.status.Text) $($wired.devices.Text) $($wired.planned.Text)"
+    Assert-That -Name 'portly devices and update never print the device value' -Condition (
+        -not "$($wired.devices.Text) $($wired.planned.Text) $($results.flaky.Text)".Contains($fakeValue))
+    Assert-That -Name 'Invoke-PtCli refuses start on a connected PC and update on a PC with neither' -Condition (
+        $wired.start.Code -eq 1 -and $wired.start.Text.Contains('on the main PC') -and
+        $wired.bare.Code -eq 1 -and $wired.bare.Text.Contains('portly connect')) -Detail "$($wired.start.Text) $($wired.bare.Text)"
+    Assert-That -Name 'Invoke-PtCli keeps a PC with the server task local' -Condition (
+        $wired.host.Code -eq 1 -and -not $wired.host.Text.Contains('connected PC')) -Detail $wired.host.Text
+    Assert-That -Name 'Invoke-PtCli treats a connection file that vanishes, or a folder, as not connected' -Condition (
+        $wired.vanished.Code -eq 1 -and $wired.vanished.Text.Contains('portly connect') -and
+        $wired.folder.Code -eq 1 -and $wired.folder.Text.Contains('portly connect')) -Detail "$($wired.vanished.Text) | $($wired.folder.Text)"
+    Assert-That -Name 'portly update --unattended never looks for a connection' -Condition ($wired.unattended.Code -eq 77) -Detail $wired.unattended.Text
 
     # Which PC each command talks to. Connected = a connection file and no Portly Server task.
     $dispatchProblems = New-Object System.Collections.Generic.List[string]
