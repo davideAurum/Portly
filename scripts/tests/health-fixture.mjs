@@ -176,6 +176,13 @@ servers.gateRefused = await listen((_req, res) => {
   res.end(JSON.stringify({ error: { code: 'proxied_local_host', message: 'proxied_local_host' } }));
 });
 
+// The main PC with its vault locked.
+servers.lockedVault = await listen((req, res) => {
+  if (req.url !== '/api/health') return remoteHandler(req, res);
+  res.writeHead(200, { 'content-type': 'application/json' });
+  return res.end(JSON.stringify({ ok: true, app: 'portly', version: '9.9.9-fixture', vault: 'locked', remote: true }));
+});
+
 const ports = Object.fromEntries(Object.entries(servers).map(([name, server]) => [name, server.address().port]));
 process.stdout.write(`${JSON.stringify(ports)}\n`);
 

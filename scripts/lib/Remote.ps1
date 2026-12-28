@@ -285,38 +285,90 @@ function Invoke-PtDeviceApi {
     return Invoke-PtRemoteApi -Address $Connection.Address -Method $Method -Path $Path -Body $Body -Cookie "$PortlyDeviceCookie=$($Connection.Secret)"
 }
 
-# portly status on a connected PC. Exit 0 when the main PC is reachable and knows this PC.
+# The hub's name: the first part of its host name, or the whole of an IP address.
+function Get-PtHubName {
+    param([Parameter(Mandatory)][string]$Address)
+    $hostName = ([System.Uri]$Address).Host
+    if ($hostName -match '^[\d.]+$|:') { return $hostName }
+    return $hostName.Split('.')[0]
+}
+
+# portly status on a connected PC: the hub's state (Healthy, Errors or Not detected) for the line
+# above, then this PC, then the hub. Exit 0 only when healthy.
 function Invoke-PtRemoteStatus {
-    param([Parameter(Mandatory)]$Connection, [AllowEmptyCollection()][string[]]$Options)
+    param([Parameter(Mandatory)]$Connection, [AllowEmptyCollection()][string[]]$Options, [scriptblock]$Banner)
     if ($Options.Count -gt 0) {
         Write-PtFailure "'$($Options[0])' is for this PC's own Portly; on a connected PC, portly status takes no options."
         return 2
     }
-    if (-not (Test-PtConnectionUsable -Connection $Connection)) { return 1 }
-    Write-PtSection 'The main PC'
-    Write-PtField 'Address' $Connection.Address
-    $health = Invoke-PtRemoteApi -Address $Connection.Address -Method GET -Path '/api/health'
-    if ($health.Status -ne 200 -or (Get-PtProperty $health.Json 'app') -ne 'portly') {
-        Write-PtRemoteFailure -Response $health -Address $Connection.Address
-        return 1
+
+    # Everything is asked first, so the line above can say how it went.
+    $state = 'Errors'
+    $link = 'Not connected'
+    $failed = $null
+    $health = $null
+    $vault = ''
+    $update = $null
+    $devices = $null
+    if (-not $Connection.Problem) {
+        $answer = Invoke-PtRemoteApi -Address $Connection.Address -Method GET -Path '/api/health'
+        if ($answer.Status -eq 200 -and (Get-PtProperty $answer.Json 'app') -eq 'portly') {
+            $health = $answer
+            $vault = "$(Get-PtProperty $health.Json 'vault')"
+            $self = Invoke-PtDeviceApi -Connection $Connection -Method GET -Path '/api/device'
+            if ($self.Status -eq 200) {
+                $link = 'Connected to hub'
+                $state = 'Healthy'
+                $update = Invoke-PtDeviceApi -Connection $Connection -Method GET -Path '/api/update'
+                $devices = Invoke-PtDeviceApi -Connection $Connection -Method GET -Path '/api/devices'
+                foreach ($asked in $update, $devices) {
+                    if ($asked.Status -ne 200) { $state = 'Errors'; $failed = $asked }
+                }
+                if ($vault -ne 'ready') { $state = 'Errors' }
+            } else {
+                if ($self.Status -eq 401) { $link = 'Not recognised by the hub' }
+                $failed = $self
+            }
+        } else {
+            $failed = $answer
+            # No answer, a proxy with no Portly behind it, or something that is not Portly.
+            $own = Get-PtProperty (Get-PtProperty $answer.Json 'error') 'code'
+            if ($answer.Status -eq 0 -or $answer.Status -eq 200 -or ($answer.Status -in 502, 503, 504 -and -not $own)) {
+                $state = 'Not detected'
+                $link = 'Cannot reach hub'
+            }
+        }
     }
-    Write-PtField 'Version' "$(Get-PtProperty $health.Json 'version')"
-    Write-PtField 'Vault' "$(Get-PtProperty $health.Json 'vault')"
-    $self = Invoke-PtDeviceApi -Connection $Connection -Method GET -Path '/api/device'
-    if ($self.Status -ne 200) { Write-PtRemoteFailure -Response $self -Address $Connection.Address; return 1 }
-    Write-PtField 'This PC' "$(Get-PtProperty (Get-PtProperty $self.Json 'device') 'label')"
-    $update = Invoke-PtDeviceApi -Connection $Connection -Method GET -Path '/api/update'
-    if ($update.Status -eq 200) {
-        $text = if (Get-PtProperty $update.Json 'updateAvailable') { "$(Get-PtProperty $update.Json 'latest') is available: portly update" } else { 'none known' }
-        Write-PtField 'Update' $text
+    if ($Banner) { & $Banner $(if ($state -eq 'Healthy') { 'Ok' } else { 'Bad' }) $state | Out-Host }
+
+    Write-PtSection 'This PC'
+    Write-PtField 'Name' "$env:COMPUTERNAME"
+    Write-PtField 'Role' 'Client'
+    Write-PtField 'Connection' $link
+    if ($Connection.Address) {
+        Write-PtSection 'Hub'
+        Write-PtField 'Name' (Get-PtHubName -Address $Connection.Address)
+        Write-PtField 'Address' $Connection.Address
+        if ($health) {
+            Write-PtField 'Version' "$(Get-PtProperty $health.Json 'version')"
+            Write-PtField 'Vault' $vault
+        }
+        if ($update -and $update.Status -eq 200) {
+            $text = if (Get-PtProperty $update.Json 'updateAvailable') { "$(Get-PtProperty $update.Json 'latest') is available: portly update" } else { 'none known' }
+            Write-PtField 'Update' $text
+        }
+        if ($devices -and $devices.Status -eq 200) {
+            $waiting = @(@(Get-PtProperty $devices.Json 'requests') | Where-Object { $null -ne $_ }).Count
+            $text = if ($waiting -gt 0) { "$waiting waiting for approval: portly devices" } else { 'none waiting' }
+            Write-PtField 'Requests' $text
+        }
     }
-    $devices = Invoke-PtDeviceApi -Connection $Connection -Method GET -Path '/api/devices'
-    if ($devices.Status -eq 200) {
-        $waiting = @(@(Get-PtProperty $devices.Json 'requests') | Where-Object { $null -ne $_ }).Count
-        $text = if ($waiting -gt 0) { "$waiting waiting for approval: portly devices" } else { 'none waiting' }
-        Write-PtField 'Requests' $text
-    }
-    Write-PtOk 'Portly on the main PC is reachable and this PC is connected.'
+
+    if ($Connection.Problem) { $null = Test-PtConnectionUsable -Connection $Connection; return 1 }
+    if ($failed) { Write-PtRemoteFailure -Response $failed -Address $Connection.Address; return 1 }
+    if ($state -ne 'Healthy') { Write-PtFailure "The hub's vault is $vault."; return 1 }
+    # Without the line above (piped output), say it here.
+    if (-not (Test-PtFancyOutput)) { Write-PtOk 'Hub: Healthy' }
     return 0
 }
 
