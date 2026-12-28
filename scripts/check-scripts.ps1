@@ -1546,29 +1546,40 @@ try {
 
     Save-PtConnection -Path $pairFile -Address $remoteAddress -Label 'Fixture command line' -Secret $fakeValue
     $pair = Read-PtConnection -Path $pairFile
-    $status = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $pair -Options @() }
-    Assert-That -Name 'portly status on a connected PC shows the main PC: address, version, vault, this device, the update and the requests' -Condition (
-        $status.Code -eq 0 -and $status.Text.Contains($remoteAddress) -and $status.Text.Contains('9.9.9-fixture') -and $status.Text.Contains('ready') -and
-        $status.Text.Contains('Fixture command line') -and $status.Text.Contains('1.1.0') -and $status.Text.Contains('1 waiting') -and
+    $banner = { param($State, $Text) Write-Host "BANNER $State $Text" }
+    $status = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $pair -Options @() -Banner $banner }
+    $thisPc = $status.Text.IndexOf('This PC')
+    $hubAt = $status.Text.IndexOf("`nHub`n")
+    Assert-That -Name 'portly status on a connected PC puts the state above, then this PC, then the hub' -Condition (
+        $status.Code -eq 0 -and $status.Text.StartsWith('BANNER Ok Healthy') -and $thisPc -gt 0 -and $hubAt -gt $thisPc -and
+        $status.Text.Substring($thisPc, $hubAt - $thisPc) -match "Name\s*: $env:COMPUTERNAME[\s\S]*Role\s*: Client[\s\S]*Connection\s*: Connected to hub" -and
+        $status.Text.Substring($hubAt) -match 'Name\s*: localhost[\s\S]*Address[\s\S]*9\.9\.9-fixture[\s\S]*ready[\s\S]*1\.1\.0[\s\S]*1 waiting' -and
         -not $status.Text.Contains($fakeValue)) -Detail $status.Text
+    Assert-That -Name 'the hub is named after the first part of its address' -Condition (
+        (Get-PtHubName -Address 'https://pc.example.ts.net') -ceq 'pc' -and (Get-PtHubName -Address 'http://127.0.0.1:5758') -ceq '127.0.0.1')
+    $locked = [pscustomobject]@{ Address = "http://localhost:$($ports.lockedVault)"; Label = 'x'; Secret = $fakeValue; Problem = $null }
+    $lockedStatus = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $locked -Options @() -Banner $banner }
+    Assert-That -Name 'portly status shows Errors when the hub''s vault is locked' -Condition (
+        $lockedStatus.Code -eq 1 -and $lockedStatus.Text.StartsWith('BANNER Bad Errors') -and $lockedStatus.Text.Contains('vault is locked')) -Detail $lockedStatus.Text
     $statusOption = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $pair -Options @('--full') }
     Assert-That -Name 'portly status --full is refused for the main PC' -Condition ($statusOption.Code -eq 2) -Detail $statusOption.Text
     $gone = [pscustomobject]@{ Address = "http://localhost:$freePort"; Label = 'x'; Secret = $fakeValue; Problem = $null }
-    $down = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $gone -Options @() }
-    Assert-That -Name 'portly status says when the main PC is not reachable' -Condition ($down.Code -eq 1 -and $down.Text.Contains('not reachable')) -Detail $down.Text
+    $down = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $gone -Options @() -Banner $banner }
+    Assert-That -Name 'portly status shows Not detected when the hub does not answer' -Condition (
+        $down.Code -eq 1 -and $down.Text.StartsWith('BANNER Bad Not detected') -and $down.Text.Contains('Cannot reach hub') -and $down.Text.Contains('not reachable')) -Detail $down.Text
     $stoppedPc = [pscustomobject]@{ Address = "http://localhost:$($ports.badGateway)"; Label = 'x'; Secret = $fakeValue; Problem = $null }
-    $stopped = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $stoppedPc -Options @() }
+    $stopped = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $stoppedPc -Options @() -Banner $banner }
     Assert-That -Name 'portly status behind a proxy whose Portly is down says to start it on the main PC' -Condition (
-        $stopped.Code -eq 1 -and $stopped.Text.Contains('not running') -and $stopped.Text.Contains('portly start')) -Detail $stopped.Text
+        $stopped.Code -eq 1 -and $stopped.Text.StartsWith('BANNER Bad Not detected') -and $stopped.Text.Contains('not running') -and $stopped.Text.Contains('portly start')) -Detail $stopped.Text
     # Portly's own 502 (it cannot reach GitHub) carries an error code; a proxy's does not.
     $ownRefusal = [pscustomobject]@{ Status = 502; Json = ('{"error":{"code":"provider_error","message":"x"}}' | ConvertFrom-Json); SetCookies = @() }
     $ownText = @(Write-PtRemoteFailure -Response $ownRefusal -Address 'https://pc.example.ts.net' *>&1 | ForEach-Object { "$_" }) -join "`n"
     Assert-That -Name 'a 502 that Portly itself sent is not reported as Portly not running' -Condition (
         $ownText.Contains('HTTP 502') -and -not $ownText.Contains('not running')) -Detail $ownText
     $forgotten = [pscustomobject]@{ Address = $remoteAddress; Label = 'x'; Secret = 'not-a-real-other'; Problem = $null }
-    $dropped = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $forgotten -Options @() }
+    $dropped = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $forgotten -Options @() -Banner $banner }
     Assert-That -Name 'portly status on a removed device says to disconnect and connect again, and keeps the file' -Condition (
-        $dropped.Code -eq 1 -and $dropped.Text.Contains('portly disconnect') -and $dropped.Text.Contains('portly connect') -and (Test-Path -LiteralPath $pairFile)) -Detail $dropped.Text
+        $dropped.Code -eq 1 -and $dropped.Text.StartsWith('BANNER Bad Errors') -and $dropped.Text.Contains('Not recognised by the hub') -and $dropped.Text.Contains('portly disconnect') -and $dropped.Text.Contains('portly connect') -and (Test-Path -LiteralPath $pairFile)) -Detail $dropped.Text
     $damagedPair = [pscustomobject]@{ Address = $null; Label = $null; Secret = $null; Problem = 'The connection file cannot be read.' }
     $unread = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $damagedPair -Options @() }
     Assert-That -Name 'portly status with a damaged connection file says to connect again' -Condition (
@@ -1617,6 +1628,15 @@ try {
         $results.revoked.Code -eq 1 -and $results.revoked.Text.Contains('portly disconnect')) -Detail $results.revoked.Text
     Remove-PtConnection -Path $pairFile
 
+    # The task lookup runs on every status: it must not load the slow ScheduledTasks module.
+    $lookup = & {
+        function Get-PtTask { throw 'slow lookup' }
+        try {
+            return @((Test-PtServerTaskInstalled -TaskName '\Microsoft\Windows\Defrag\ScheduledDefrag'), (Test-PtServerTaskInstalled -TaskName '\Portly check no such task')) -join ','
+        } catch { return $_.Exception.Message }
+    }
+    Assert-That -Name 'the server task lookup says whether a task exists without the slow module' -Condition ($lookup -ceq 'True,False') -Detail "$lookup"
+
     # Invoke-PtCli itself. Everything that would act on this PC is replaced, so it only returns 77.
     $wiringData = Join-Path $workDir 'wiring'
     $wired = & {
@@ -1625,6 +1645,7 @@ try {
         function Invoke-PtCheckoutUpdate { param($Options) return 77 }
         function Invoke-PtReleaseUpdate { param($RepoRoot, $Info, $Options) return 77 }
         function Invoke-PtStart { param($Options) return 77 }
+        function Write-PtCliBanner { param($RepoRoot, $Subtitle, $State, $StateText, $Detail) Write-Host "BANNER $Subtitle|$State|$StateText|$Detail" }
         $script:checkHasTask = $false
         function Test-PtServerTaskInstalled { return $script:checkHasTask }
         function Invoke-CheckCli {
@@ -1656,7 +1677,8 @@ try {
         } finally { $env:LOCALAPPDATA = $previousAppData }
     }
     Assert-That -Name 'Invoke-PtCli sends a connected PC''s status, devices and update to the main PC' -Condition (
-        $wired.status.Code -eq 0 -and $wired.status.Text.Contains('The main PC') -and
+        $wired.status.Code -eq 0 -and $wired.status.Text.Contains('Connected to hub') -and
+        @($wired.status.Text -split "`n" | Where-Object { $_ -like 'BANNER*' }).Count -eq 1 -and $wired.status.Text.Contains('BANNER status|Ok|Healthy|') -and
         $wired.devices.Code -eq 0 -and $wired.devices.Text.Contains('K7Q-4MP') -and
         $wired.planned.Code -eq 0 -and $wired.planned.Text.Contains('Dry run')) -Detail "$($wired.status.Text) $($wired.devices.Text) $($wired.planned.Text)"
     Assert-That -Name 'portly devices and update never print the device value' -Condition (

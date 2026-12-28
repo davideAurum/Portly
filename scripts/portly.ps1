@@ -723,9 +723,14 @@ function Invoke-PtStop {
     return 0
 }
 
-# True on the PC that runs Portly itself.
+# True on the PC that runs Portly itself. schtasks, not Get-PtTask: loading the ScheduledTasks
+# module takes over a second, and every portly status asks.
 function Test-PtServerTaskInstalled {
-    return (Test-PtScheduledTasksAvailable) -and $null -ne (Get-PtTask)
+    param([string]$TaskName = "$PortlyTaskPath$PortlyTaskName")
+    # A missing task writes to stderr, which must not stop the script (Windows PowerShell 5.1).
+    $ErrorActionPreference = 'Continue'
+    $null = & "$env:SystemRoot\System32\schtasks.exe" /query /tn $TaskName 2>&1
+    return $LASTEXITCODE -eq 0
 }
 
 function Invoke-PtCli {
@@ -775,9 +780,13 @@ function Invoke-PtCli {
         return 1
     }
     if ($target -eq 'remote') {
-        Write-PtCliBanner -RepoRoot $repoRoot -Subtitle $command -Detail 'the main PC''s Portly'
+        # status writes its own line above, once it knows how the hub is.
+        if ($command -ne 'status') { Write-PtCliBanner -RepoRoot $repoRoot -Subtitle $command -Detail 'the main PC''s Portly' }
         switch ($command) {
-            'status' { return Invoke-PtRemoteStatus -Connection $connection -Options $rest }
+            'status' {
+                $banner = { param($State, $Text) Write-PtCliBanner -RepoRoot $repoRoot -Subtitle 'status' -State $State -StateText $Text }
+                return Invoke-PtRemoteStatus -Connection $connection -Options $rest -Banner $banner
+            }
             'devices' { return Invoke-PtDevices -Options $rest -Connection $connection }
             'update' { return Invoke-PtRemoteUpdate -Connection $connection -Options $rest }
         }

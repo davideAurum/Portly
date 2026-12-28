@@ -227,7 +227,7 @@ It shows a code and waits. On the main PC, approve it in Settings > Devices, or 
 
 | Command | What it does |
 | --- | --- |
-| `portly status` | Whether the main PC's Portly is reachable, its version and vault, an update, waiting requests. |
+| `portly status` | The main PC (the *hub*) as **Healthy**, **Errors** or **Not detected**; then this PC (its role and connection) and the hub (name, version, vault, update, waiting requests). |
 | `portly devices`, `portly devices approve <code>` / `deny <code>` | List and answer device requests. |
 | `portly update` | Start the update on the main PC, after a yes (`--yes`, `--dry-run`). |
 | `portly disconnect` | Remove this PC on the main PC and forget the connection. |
