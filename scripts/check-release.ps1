@@ -80,10 +80,14 @@ function Invoke-CheckScript {
     $previousPreference = $ErrorActionPreference
     $env:PORTLY_DATA_DIR = $dataDir
     $ErrorActionPreference = 'Continue'
+    # portly.ps1 reads the connection file from %LOCALAPPDATA%: not this PC's own.
+    $previousAppData = $env:LOCALAPPDATA
+    if ((Split-Path -Leaf $Path) -eq 'portly.ps1') { $env:LOCALAPPDATA = Join-Path $dataDir 'no-connection' }
     try {
         $output = & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $Path @Arguments 2>&1 | ForEach-Object { "$_" }
         return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Text = ($output -join "`n") }
     } finally {
+        $env:LOCALAPPDATA = $previousAppData
         $env:PORTLY_DATA_DIR = $previousData
         $ErrorActionPreference = $previousPreference
     }

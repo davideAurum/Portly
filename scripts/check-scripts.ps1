@@ -1548,6 +1548,30 @@ try {
         $rolled.Code -eq 1 -and $rolled.Text.Contains('rolled-back') -and $rolled.Text.Contains('did_not_start')) -Detail $rolled.Text
     Remove-PtConnection -Path $pairFile
 
+    # Which PC each command talks to. Connected = a connection file and no Portly Server task.
+    $dispatchProblems = New-Object System.Collections.Generic.List[string]
+    function Test-CheckTarget {
+        param([string[]]$Commands, [bool]$HasFile, [bool]$HasTask, [bool[]]$Checkouts, [string]$Expected, [switch]$Unattended)
+        foreach ($command in $Commands) {
+            foreach ($checkout in $Checkouts) {
+                $got = Resolve-PtCliTarget -Command $command -HasFile $HasFile -HasTask $HasTask -IsCheckout $checkout -Unattended:$Unattended
+                if ($got -cne $Expected) { $dispatchProblems.Add("$command file=$HasFile task=$HasTask checkout=$checkout`: $got, not $Expected") }
+            }
+        }
+    }
+    $either = @($true, $false)
+    Test-CheckTarget -Commands 'status', 'devices', 'update' -HasFile $true -HasTask $false -Checkouts $either -Expected 'remote'
+    Test-CheckTarget -Commands 'status', 'devices', 'update' -HasFile $true -HasTask $true -Checkouts $either -Expected 'local'
+    Test-CheckTarget -Commands 'start' -HasFile $true -HasTask $false -Checkouts $either -Expected 'refuse-start'
+    Test-CheckTarget -Commands 'stop', 'rebuild', 'settings', 'dev', 'release', 'help', 'version' -HasFile $true -HasTask $false -Checkouts $true -Expected 'local'
+    Test-CheckTarget -Commands 'update' -HasFile $false -HasTask $false -Checkouts $true -Expected 'refuse-update'
+    Test-CheckTarget -Commands 'update' -HasFile $false -HasTask $false -Checkouts $false -Expected 'local'
+    Test-CheckTarget -Commands 'update' -HasFile $false -HasTask $true -Checkouts $true -Expected 'local'
+    foreach ($hasFile in $either) {
+        foreach ($hasTask in $either) { Test-CheckTarget -Commands 'update' -HasFile $hasFile -HasTask $hasTask -Checkouts $either -Expected 'local' -Unattended }
+    }
+    Assert-That -Name 'Resolve-PtCliTarget sends each command to this PC or the main PC as the design says' -Condition ($dispatchProblems.Count -eq 0) -Detail ($dispatchProblems -join '; ')
+
     # The installed-like launcher answers "running" for a port where Portly answers.
     $runningDir = Join-Path $workDir 'running\native-host'
     $runningPlan = New-PtNativeHostPlan -RepoRoot $repoRoot -NodeExe $checkNode -ExtensionId $hostId -Destination $runningDir
@@ -1627,11 +1651,15 @@ try {
                 $ErrorActionPreference = 'Continue'
                 $scriptPath = $Script
                 if (-not [System.IO.Path]::IsPathRooted($Script)) { $scriptPath = Join-Path $PSScriptRoot $Script }
+                # portly.ps1 reads the connection file from %LOCALAPPDATA%: not this PC's own.
+                $previousAppData = $env:LOCALAPPDATA
+                if ((Split-Path -Leaf $scriptPath) -eq 'portly.ps1') { $env:LOCALAPPDATA = Join-Path $workDir 'no-connection' }
                 try {
                     $output = & $engine -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $scriptPath @Arguments 2>&1 |
                         ForEach-Object { "$_" }
                     return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Text = ($output -join "`n") }
                 } finally {
+                    $env:LOCALAPPDATA = $previousAppData
                     $ErrorActionPreference = $previous
                 }
             }
@@ -2188,11 +2216,17 @@ try {
                 foreach ($name in @('portly.ps1', 'install-cli.ps1', 'status.ps1')) {
                     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $copy 'scripts')
                 }
+                Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'lib\Remote.ps1') -Destination (Join-Path $copy 'scripts\lib')
             }
             $cliHelp = & $run (Join-Path $updateCopies.plain 'scripts\portly.ps1') @('--help')
             Assert-That -Name 'portly --help prints the usage and exits 0' -Condition (
                 $cliHelp.ExitCode -eq 0 -and $cliHelp.Text.Contains('Usage: portly') -and $cliHelp.Text.Contains('  update ') -and
                 $cliHelp.Text.Contains('--no-publish') -and $cliHelp.Text.IndexOf([char]27) -lt 0) -Detail $cliHelp.Text
+            $cliPairHelp = $cliHelp.Text.Contains('--port <n>') -and $cliHelp.Text.Contains('  connect ') -and $cliHelp.Text.Contains('  disconnect')
+            $cliBadAddress = & $run (Join-Path $updateCopies.plain 'scripts\portly.ps1') @('connect', 'pc.example.ts.net')
+            $cliNotConnected = & $run (Join-Path $updateCopies.plain 'scripts\portly.ps1') @('disconnect')
+            Assert-That -Name 'portly --help lists connect and disconnect, and both reach their code (bad address: 2; nothing to disconnect: 0)' -Condition (
+                $cliPairHelp -and $cliBadAddress.ExitCode -eq 2 -and $cliNotConnected.ExitCode -eq 0 -and $cliNotConnected.Text.Contains('not connected')) -Detail "$($cliBadAddress.Text)`n$($cliNotConnected.Text)"
             $cliUnknown = & $run (Join-Path $updateCopies.plain 'scripts\portly.ps1') @('--bogus')
             $cliBadOption = & $run (Join-Path $updateCopies.plain 'scripts\portly.ps1') @('--rebuild', '--nope')
             Assert-That -Name 'portly rejects an unknown command or option with exit code 2' -Condition (
@@ -2229,6 +2263,7 @@ try {
                     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination (Join-Path $updateRepo 'scripts')
                 }
                 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'lib\Common.ps1') -Destination (Join-Path $updateRepo 'scripts\lib')
+                Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'lib\Remote.ps1') -Destination (Join-Path $updateRepo 'scripts\lib')
                 [System.IO.File]::WriteAllText((Join-Path $updateRepo 'package-lock.json'), '{}')
                 $null = & $gitIn $updateRepo @('init', '-q', '-b', 'main')
                 $null = & $gitIn $updateRepo @('config', 'user.email', 'check@example.invalid')
@@ -2252,9 +2287,9 @@ try {
                 Assert-That -Name 'update.ps1 -AllowDirty goes on, with a warning that names the count' -Condition (
                     $updateAllow.ExitCode -eq 0 -and (& $flat $updateAllow.Text).Contains('2 uncommitted change(s) as they are (-AllowDirty)') -and
                     $updateAllow.Text.Contains('[dry run] Building the local page')) -Detail $updateAllow.Text
-                $cliAllow = & $run (Join-Path $updateRepo 'scripts\portly.ps1') @('--update', '--dry-run', '--allow-dirty', '--skip-publish', '--skip-server')
+                $cliAllow = & $run (Join-Path $updateRepo 'scripts\portly.ps1') @('--rebuild', '--dry-run', '--allow-dirty', '--skip-publish', '--skip-server')
                 $cliRefused = & $run (Join-Path $updateRepo 'scripts\portly.ps1') @('--rebuild', '--dry-run', '--skip-publish', '--skip-server')
-                Assert-That -Name 'portly --update --allow-dirty passes it to update.ps1 in a checkout; without it the refusal (exit 1) comes through' -Condition (
+                Assert-That -Name 'portly --rebuild --allow-dirty passes it to update.ps1 in a checkout; without it the refusal (exit 1) comes through' -Condition (
                     $cliAllow.ExitCode -eq 0 -and $cliAllow.Text.Contains('(-AllowDirty)') -and $cliAllow.Text.Contains('[dry run] Building the local page') -and
                     $cliRefused.ExitCode -eq 1 -and (& $flat $cliRefused.Text).Contains('2 uncommitted change(s)')) -Detail "$($cliAllow.Text)`n$($cliRefused.Text)"
             }
