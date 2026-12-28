@@ -175,6 +175,11 @@ function Invoke-PtConnect {
     }
 
     $health = Invoke-PtRemoteApi -Address $address -Method GET -Path '/api/health'
+    # The gate answers 403 before it looks at the path: a Host it does not take on that port.
+    if ($health.Status -eq 403) {
+        Write-PtFailure "Portly refused $address (HTTP 403). On the main PC, point the proxy at the remote port (tailscale serve --bg 5758) and check that PORTLY_REMOTE_ORIGIN is this address."
+        return 1
+    }
     if ($health.Status -ne 200) {
         Write-PtFailure "Portly is not reachable at $address ($(Format-PtRemoteStatus $health)). Is the main PC on, and is Tailscale connected here?"
         return 1
@@ -252,6 +257,8 @@ function Write-PtRemoteFailure {
     param([Parameter(Mandatory)]$Response, [Parameter(Mandatory)][string]$Address)
     if ($Response.Status -eq 0) {
         Write-PtFailure "Portly on the main PC is not reachable at $Address. Is it on, and is Tailscale connected here?"
+    } elseif ($Response.Status -in 502, 503, 504) {
+        Write-PtFailure "The main PC answers at $Address, but its Portly is not running (HTTP $($Response.Status)). Run portly start on the main PC."
     } elseif ($Response.Status -eq 401) {
         Write-PtFailure "The main PC no longer knows this PC (removed there, or unused for 30 days). Run portly disconnect, then portly connect $Address."
     } else {

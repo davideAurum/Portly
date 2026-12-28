@@ -158,6 +158,12 @@ servers.badGateway = await listen((_req, res) => {
   res.end('bad gateway');
 });
 
+// What the real gate answers through a proxy pointed at the main port (server/src/security/gate.ts).
+servers.gateRefused = await listen((_req, res) => {
+  res.writeHead(403, { 'content-type': 'application/json' });
+  res.end(JSON.stringify({ error: { code: 'proxied_local_host', message: 'proxied_local_host' } }));
+});
+
 const ports = Object.fromEntries(Object.entries(servers).map(([name, server]) => [name, server.address().port]));
 process.stdout.write(`${JSON.stringify(ports)}\n`);
 

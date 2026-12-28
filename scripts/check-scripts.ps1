@@ -1516,6 +1516,7 @@ try {
             @{ Name = 'on a PC with the Portly Server task'; Options = @($remoteAddress); Code = 1; Text = 'runs Portly itself'; HasTask = $true },
             @{ Name = 'reaching the main port'; Options = @("http://localhost:$($ports.mainPort)"); Code = 1; Text = 'tailscale serve --bg 5758'; HasTask = $false },
             @{ Name = 'behind a proxy whose Portly is down'; Options = @("http://localhost:$($ports.badGateway)"); Code = 1; Text = 'HTTP 502'; HasTask = $false },
+            @{ Name = 'refused by the gate (a proxy pointed at the main port)'; Options = @("http://localhost:$($ports.gateRefused)"); Code = 1; Text = 'tailscale serve --bg 5758'; HasTask = $false },
             @{ Name = 'without an address'; Options = @(); Code = 2; Text = 'portly connect https://'; HasTask = $false },
             @{ Name = 'with two addresses'; Options = @($remoteAddress, $remoteAddress); Code = 2; Text = 'portly connect https://'; HasTask = $false },
             @{ Name = 'with an unknown option'; Options = @($remoteAddress, '--nope'); Code = 2; Text = "Unknown option '--nope'"; HasTask = $false },
@@ -1555,6 +1556,10 @@ try {
     $gone = [pscustomobject]@{ Address = "http://localhost:$freePort"; Label = 'x'; Secret = $fakeValue; Problem = $null }
     $down = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $gone -Options @() }
     Assert-That -Name 'portly status says when the main PC is not reachable' -Condition ($down.Code -eq 1 -and $down.Text.Contains('not reachable')) -Detail $down.Text
+    $stoppedPc = [pscustomobject]@{ Address = "http://localhost:$($ports.badGateway)"; Label = 'x'; Secret = $fakeValue; Problem = $null }
+    $stopped = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $stoppedPc -Options @() }
+    Assert-That -Name 'portly status behind a proxy whose Portly is down says to start it on the main PC' -Condition (
+        $stopped.Code -eq 1 -and $stopped.Text.Contains('not running') -and $stopped.Text.Contains('portly start')) -Detail $stopped.Text
     $forgotten = [pscustomobject]@{ Address = $remoteAddress; Label = 'x'; Secret = 'not-a-real-other'; Problem = $null }
     $dropped = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $forgotten -Options @() }
     Assert-That -Name 'portly status on a removed device says to disconnect and connect again, and keeps the file' -Condition (
