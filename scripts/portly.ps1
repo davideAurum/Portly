@@ -723,6 +723,11 @@ function Invoke-PtStop {
     return 0
 }
 
+# True on the PC that runs Portly itself.
+function Test-PtServerTaskInstalled {
+    return (Test-PtScheduledTasksAvailable) -and $null -ne (Get-PtTask)
+}
+
 function Invoke-PtCli {
     param([AllowEmptyCollection()][string[]]$CliArgs)
     $command = 'status'
@@ -744,10 +749,21 @@ function Invoke-PtCli {
     $target = 'local'
     $hasFile = $false
     $hasTask = $false
+    $connection = $null
     if ($command -in 'status', 'devices', 'update', 'start') {
-        $hasFile = Test-Path -LiteralPath (Get-PtConnectionPath)
-        $hasTask = (Test-PtScheduledTasksAvailable) -and $null -ne (Get-PtTask)
-        $target = Resolve-PtCliTarget -Command $command -HasFile $hasFile -HasTask $hasTask -IsCheckout ($null -eq $release) -Unattended:($rest -contains '--unattended')
+        # The updater task's own run looks for nothing: it is always this PC's.
+        $unattended = $rest -contains '--unattended'
+        if (-not $unattended) {
+            $hasFile = Test-Path -LiteralPath (Get-PtConnectionPath) -PathType Leaf
+            $hasTask = Test-PtServerTaskInstalled
+        }
+        $resolve = @{ Command = $command; HasTask = $hasTask; IsCheckout = ($null -eq $release); Unattended = $unattended }
+        $target = Resolve-PtCliTarget @resolve -HasFile $hasFile
+        if ($target -eq 'remote') {
+            $connection = Read-PtConnection -Path (Get-PtConnectionPath)
+            # Gone since the look for it: not connected.
+            if ($null -eq $connection) { $hasFile = $false; $target = Resolve-PtCliTarget @resolve -HasFile $false }
+        }
     }
     if ($target -eq 'refuse-start') {
         Write-PtFailure 'This PC is connected to the main PC, and Portly there can only be started there: run portly start on the main PC.'
@@ -759,7 +775,6 @@ function Invoke-PtCli {
         return 1
     }
     if ($target -eq 'remote') {
-        $connection = Read-PtConnection -Path (Get-PtConnectionPath)
         Write-PtCliBanner -RepoRoot $repoRoot -Subtitle $command -Detail 'the main PC''s Portly'
         switch ($command) {
             'status' { return Invoke-PtRemoteStatus -Connection $connection -Options $rest }
@@ -771,8 +786,7 @@ function Invoke-PtCli {
     switch ($command) {
         'connect' {
             Write-PtCliBanner -RepoRoot $repoRoot -Subtitle 'connect' -Detail 'connect this PC to the main PC'
-            $installed = (Test-PtScheduledTasksAvailable) -and $null -ne (Get-PtTask)
-            return Invoke-PtConnect -Options $rest -Path (Get-PtConnectionPath) -HasTask:$installed
+            return Invoke-PtConnect -Options $rest -Path (Get-PtConnectionPath) -HasTask:(Test-PtServerTaskInstalled)
         }
         'disconnect' {
             Write-PtCliBanner -RepoRoot $repoRoot -Subtitle 'disconnect' -Detail 'forget the main PC'

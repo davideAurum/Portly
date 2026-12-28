@@ -68,6 +68,13 @@ const DEVICE_VALUE = 'not-a-real-cookie';
 // update is rolled back.
 const SIGN_IN_VALUE = 'not-a-real-sign-in';
 const ROLLBACK_VALUE = 'not-a-real-rollback';
+// Update endings: a refused start, GitHub out of reach, one stray 401, and removed mid-update.
+const BUSY_VALUE = 'not-a-real-busy';
+const OFFLINE_VALUE = 'not-a-real-offline';
+const FLAKY_VALUE = 'not-a-real-flaky';
+const REVOKED_VALUE = 'not-a-real-revoked';
+const KNOWN_VALUES = [DEVICE_VALUE, SIGN_IN_VALUE, ROLLBACK_VALUE, BUSY_VALUE, OFFLINE_VALUE, FLAKY_VALUE, REVOKED_VALUE];
+let revoked = false;
 let updateRun = null;
 let dropNextUpdate = false;
 
@@ -110,7 +117,7 @@ function remoteHandler(req, res) {
   }
 
   const device = cookies['__Host-portly_device'];
-  if (![DEVICE_VALUE, SIGN_IN_VALUE, ROLLBACK_VALUE].includes(device)) return fail(401, 'login_required');
+  if (!KNOWN_VALUES.includes(device) || (device === REVOKED_VALUE && revoked)) return fail(401, 'login_required');
   if (route === 'GET /api/device') return json(200, { device: { id: 'dev-9', label: 'Fixture command line', createdAt: now } });
   if (route === 'DELETE /api/device') return json(204);
   if (route === 'GET /api/devices') {
@@ -132,11 +139,16 @@ function remoteHandler(req, res) {
       dropNextUpdate = false;
       const outcome = device === ROLLBACK_VALUE ? { state: 'rolled-back', code: 'did_not_start' } : { state: 'done' };
       updateRun = { ...updateRun, ...outcome, finishedAt: now };
+      if (device === FLAKY_VALUE) return fail(401, 'login_required');
       return req.socket.destroy();
     }
     return json(200, status(updateRun));
   }
   if (route === 'POST /api/update') {
+    const refuse = (code, error, message) => json(code, { error: { code: error, message } });
+    if (device === BUSY_VALUE) return refuse(409, 'conflict', 'Windows would not start the Portly Updater task.');
+    if (device === OFFLINE_VALUE) return refuse(502, 'provider_error', 'Could not reach GitHub to check the newest release.');
+    if (device === REVOKED_VALUE) revoked = true;
     updateRun = { id: 'run-1', state: 'requested', from: '1.0.0', to: '1.1.0', startedAt: now, finishedAt: null, code: null, extensionChanged: false };
     dropNextUpdate = true;
     return json(202, { run: updateRun });

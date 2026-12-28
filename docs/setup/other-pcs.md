@@ -215,8 +215,8 @@ because the Tailscale address and the Pages site keep separate logins. That happ
 ## The `portly` command on another PC
 
 With the repository cloned on the other PC and Tailscale connected there, the `portly` command can
-look after the main PC without SSH. If you use nexus, it puts it on PATH
-(`nexus add Portly`); without nexus, run `.\portly.cmd` in the clone.
+look after the main PC without SSH. If you use nexus (a tool that keeps your repositories' commands
+on PATH), `nexus add Portly` puts it on PATH; without nexus, run `.\portly.cmd` in the clone.
 
 ```powershell
 portly connect https://<pc>.<tailnet>.ts.net
