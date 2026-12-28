@@ -122,3 +122,127 @@ function Get-PtCookieValue {
     }
     return $null
 }
+
+# Why an answer was not the expected one, for "... <this>".
+function Format-PtRemoteStatus {
+    param([Parameter(Mandatory)]$Response)
+    if ($Response.Status -eq 0) { return 'nothing answered' }
+    return "HTTP $($Response.Status)"
+}
+
+# portly connect <address> [--name <label>]: asks the main PC to let this one in, waits for the
+# approval there and saves the device secret. Nothing is saved unless it is approved.
+function Invoke-PtConnect {
+    param(
+        [AllowEmptyCollection()][string[]]$Options,
+        [Parameter(Mandatory)][string]$Path,
+        [switch]$HasTask,
+        [double]$PollSeconds = 2
+    )
+    $usage = 'Usage: portly connect https://<pc>.<tailnet>.ts.net [--name <label>]'
+    $typed = $null
+    $label = "$env:COMPUTERNAME command line"
+    for ($i = 0; $i -lt $Options.Count; $i++) {
+        if ($Options[$i].ToLowerInvariant() -eq '--name') {
+            if ($i + 1 -ge $Options.Count) { Write-PtFailure $usage; return 2 }
+            $i++
+            $label = $Options[$i]
+        } elseif ($Options[$i].StartsWith('--')) {
+            Write-PtFailure "Unknown option '$($Options[$i])'."
+            return 2
+        } elseif ($null -eq $typed) {
+            $typed = $Options[$i]
+        } else {
+            Write-PtFailure $usage
+            return 2
+        }
+    }
+    $label = ($label -replace '\p{C}', '').Trim()
+    if ($label.Length -gt 60) { $label = $label.Substring(0, 60).Trim() }
+    if ($null -eq $typed -or -not $label) { Write-PtFailure $usage; return 2 }
+    $address = ConvertTo-PtRemoteAddress $typed
+    if (-not $address) {
+        Write-PtFailure "'$typed' is not the main PC's address: https://<pc>.<tailnet>.ts.net, with no path."
+        return 2
+    }
+    if ($HasTask) {
+        Write-PtFailure "This PC runs Portly itself (it has the '$PortlyTaskName' task). portly connect is for another PC."
+        return 1
+    }
+    if (Test-Path -LiteralPath $Path) {
+        Write-PtFailure 'This PC already has a connection. Run portly disconnect first.'
+        return 1
+    }
+
+    $health = Invoke-PtRemoteApi -Address $address -Method GET -Path '/api/health'
+    if ($health.Status -ne 200) {
+        Write-PtFailure "Portly is not reachable at $address ($(Format-PtRemoteStatus $health)). Is the main PC on, and is Tailscale connected here?"
+        return 1
+    }
+    if ((Get-PtProperty $health.Json 'app') -ne 'portly') {
+        Write-PtFailure "$address answered, but it is not Portly."
+        return 1
+    }
+    if (-not (Get-PtProperty $health.Json 'remote')) {
+        Write-PtFailure "$address reaches Portly's own port, which is for the main PC only. Point the proxy there at the remote port instead: tailscale serve --bg 5758"
+        return 1
+    }
+
+    $asked = Invoke-PtRemoteApi -Address $address -Method POST -Path '/api/devices/requests' -Body ([pscustomobject]@{ label = $label } | ConvertTo-Json -Compress)
+    $enroll = Get-PtCookieValue -SetCookies $asked.SetCookies -Name $PortlyEnrollCookie
+    if ($asked.Status -eq 429) {
+        Write-PtFailure 'Too many requests are waiting for approval on the main PC. Answer or deny one there, or try again in 10 minutes.'
+        return 1
+    }
+    if ($asked.Status -ne 201 -or -not $enroll) {
+        Write-PtFailure "The main PC's Portly did not take the request ($(Format-PtRemoteStatus $asked)). Are other PCs switched on there (PORTLY_REMOTE_ORIGIN)?"
+        return 1
+    }
+    $code = "$(Get-PtProperty $asked.Json 'code')"
+    Write-PtField 'Code' $code
+    Write-PtInfo "On the main PC, check the code and approve: Settings > Devices, or portly devices approve $code"
+    Write-PtInfo 'Waiting (up to 10 minutes; Ctrl+C gives up)...'
+
+    # This PC's own clock: the server says 'expired' first, after its 10 minutes.
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($watch.Elapsed.TotalSeconds -lt 630) {
+        $poll = Invoke-PtRemoteApi -Address $address -Method GET -Path '/api/devices/requests/current' -Cookie "$PortlyEnrollCookie=$enroll"
+        if ($poll.Status -eq 200) {
+            switch ("$(Get-PtProperty $poll.Json 'status')") {
+                'approved' {
+                    $secret = Get-PtCookieValue -SetCookies $poll.SetCookies -Name $PortlyDeviceCookie
+                    if (-not $secret) { Write-PtFailure 'The main PC approved the request but sent no login. Try again.'; return 1 }
+                    Save-PtConnection -Path $Path -Address $address -Label $label -Secret $secret
+                    Write-PtOk "Connected to $address. portly status, devices and update now act on the main PC."
+                    return 0
+                }
+                'denied' { Write-PtFailure 'The request was denied on the main PC.'; return 1 }
+                'expired' { Write-PtFailure 'The request expired before anyone approved it. Run portly connect again.'; return 1 }
+            }
+        } elseif ($poll.Status -ne 0 -and $poll.Status -lt 500) {
+            Write-PtFailure "The main PC's Portly lost the request ($(Format-PtRemoteStatus $poll)). Run portly connect again."
+            return 1
+        }
+        Start-Sleep -Milliseconds ([int]($PollSeconds * 1000))
+    }
+    Write-PtFailure 'No answer within 10 minutes. Run portly connect again.'
+    return 1
+}
+
+# portly disconnect: removes this PC on the main PC (best effort) and then the connection file.
+function Invoke-PtDisconnect {
+    param([AllowEmptyCollection()][string[]]$Options, [Parameter(Mandatory)][string]$Path)
+    if ($Options.Count -gt 0) { Write-PtFailure 'disconnect takes no options.'; return 2 }
+    $connection = Read-PtConnection -Path $Path
+    if ($null -eq $connection) { Write-PtInfo 'This PC is not connected to a main PC.'; return 0 }
+    $removed = $false
+    if (-not $connection.Problem) {
+        $answer = Invoke-PtRemoteApi -Address $connection.Address -Method DELETE -Path '/api/device' -Cookie "$PortlyDeviceCookie=$($connection.Secret)"
+        # 401: the main PC no longer knows this device.
+        $removed = $answer.Status -in 204, 401
+    }
+    Remove-PtConnection -Path $Path
+    Write-PtOk 'Disconnected: this PC has forgotten the main PC.'
+    if (-not $removed) { Write-PtWarn 'The main PC could not be told. Remove this PC there in Settings > Devices.' }
+    return 0
+}

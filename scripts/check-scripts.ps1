@@ -1445,6 +1445,58 @@ try {
         Assert-That -Name "a connection saved and used in $([System.IO.Path]::GetFileNameWithoutExtension($engine))" -Condition ($probed -ceq '200 dev-9') -Detail $probed
     }
 
+    # A command's output (all streams) and its exit code, the last thing it returns.
+    function Invoke-CheckRemote {
+        param([Parameter(Mandatory)][scriptblock]$Command)
+        $output = @(& $Command *>&1)
+        return [pscustomobject]@{ Code = $output[-1]; Text = (@($output | ForEach-Object { "$_" }) -join "`n") }
+    }
+    $pairFile = Join-Path $workDir 'remote\pair.json'
+    $connected = Invoke-CheckRemote { Invoke-PtConnect -Options @("$remoteAddress/") -Path $pairFile -PollSeconds 0 }
+    $pair = Read-PtConnection -Path $pairFile
+    Assert-That -Name 'portly connect shows the code, waits for approval and saves the connection' -Condition (
+        $connected.Code -eq 0 -and $connected.Text.Contains('ABC-234') -and $connected.Text.Contains('portly devices approve ABC-234') -and
+        $null -ne $pair -and $pair.Secret -ceq $fakeValue -and $pair.Address -ceq $remoteAddress -and
+        $pair.Label -ceq "$env:COMPUTERNAME command line") -Detail $connected.Text
+    Assert-That -Name 'portly connect never prints the device value' -Condition (-not $connected.Text.Contains($fakeValue))
+    $again = Invoke-CheckRemote { Invoke-PtConnect -Options @($remoteAddress) -Path $pairFile -PollSeconds 0 }
+    Assert-That -Name 'portly connect on a connected PC says to disconnect first' -Condition (
+        $again.Code -eq 1 -and $again.Text.Contains('portly disconnect')) -Detail $again.Text
+    Remove-PtConnection -Path $pairFile
+
+    foreach ($case in @(
+            @{ Name = 'denied'; Options = @($remoteAddress, '--name', 'deny me'); Code = 1; Text = 'denied'; HasTask = $false },
+            @{ Name = 'expired'; Options = @($remoteAddress, '--name', 'expire me'); Code = 1; Text = 'expired'; HasTask = $false },
+            @{ Name = 'on a PC with the Portly Server task'; Options = @($remoteAddress); Code = 1; Text = 'runs Portly itself'; HasTask = $true },
+            @{ Name = 'reaching the main port'; Options = @("http://localhost:$($ports.mainPort)"); Code = 1; Text = 'tailscale serve --bg 5758'; HasTask = $false },
+            @{ Name = 'behind a proxy whose Portly is down'; Options = @("http://localhost:$($ports.badGateway)"); Code = 1; Text = 'HTTP 502'; HasTask = $false },
+            @{ Name = 'without an address'; Options = @(); Code = 2; Text = 'portly connect https://'; HasTask = $false },
+            @{ Name = 'with two addresses'; Options = @($remoteAddress, $remoteAddress); Code = 2; Text = 'portly connect https://'; HasTask = $false },
+            @{ Name = 'with an unknown option'; Options = @($remoteAddress, '--nope'); Code = 2; Text = "Unknown option '--nope'"; HasTask = $false },
+            @{ Name = 'with an address without https'; Options = @('pc.example.ts.net'); Code = 2; Text = 'https://'; HasTask = $false })) {
+        $result = Invoke-CheckRemote { Invoke-PtConnect -Options $case.Options -Path $pairFile -PollSeconds 0 -HasTask:$case.HasTask }
+        Assert-That -Name "portly connect $($case.Name) stops with exit $($case.Code) and saves nothing" -Condition (
+            $result.Code -eq $case.Code -and $result.Text.Contains($case.Text) -and -not (Test-Path -LiteralPath $pairFile)) -Detail $result.Text
+    }
+
+    $notConnected = Invoke-CheckRemote { Invoke-PtDisconnect -Options @() -Path $pairFile }
+    Assert-That -Name 'portly disconnect without a connection says so' -Condition (
+        $notConnected.Code -eq 0 -and $notConnected.Text.Contains('not connected')) -Detail $notConnected.Text
+    Save-PtConnection -Path $pairFile -Address $remoteAddress -Label 'Fixture command line' -Secret $fakeValue
+    $left = Invoke-CheckRemote { Invoke-PtDisconnect -Options @() -Path $pairFile }
+    Assert-That -Name 'portly disconnect removes the connection' -Condition (
+        $left.Code -eq 0 -and $left.Text.Contains('Disconnected') -and -not $left.Text.Contains('Settings') -and -not (Test-Path -LiteralPath $pairFile)) -Detail $left.Text
+    Save-PtConnection -Path $pairFile -Address "http://localhost:$freePort" -Label 'Fixture command line' -Secret $fakeValue
+    $unreachable = Invoke-CheckRemote { Invoke-PtDisconnect -Options @() -Path $pairFile }
+    Assert-That -Name 'portly disconnect removes the file when the main PC does not answer, and says to remove the device there' -Condition (
+        $unreachable.Code -eq 0 -and $unreachable.Text.Contains('Settings > Devices') -and -not (Test-Path -LiteralPath $pairFile)) -Detail $unreachable.Text
+    [System.IO.File]::WriteAllText($pairFile, '{')
+    $damaged = Invoke-CheckRemote { Invoke-PtDisconnect -Options @() -Path $pairFile }
+    Assert-That -Name 'portly disconnect removes a damaged connection file' -Condition (
+        $damaged.Code -eq 0 -and $damaged.Text.Contains('Settings > Devices') -and -not (Test-Path -LiteralPath $pairFile)) -Detail $damaged.Text
+    $extra = Invoke-CheckRemote { Invoke-PtDisconnect -Options @('now') -Path $pairFile }
+    Assert-That -Name 'portly disconnect takes no options' -Condition ($extra.Code -eq 2) -Detail $extra.Text
+
     # The installed-like launcher answers "running" for a port where Portly answers.
     $runningDir = Join-Path $workDir 'running\native-host'
     $runningPlan = New-PtNativeHostPlan -RepoRoot $repoRoot -NodeExe $checkNode -ExtensionId $hostId -Destination $runningDir
