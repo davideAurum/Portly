@@ -1375,6 +1375,76 @@ try {
     Assert-That -Name 'Get-PtPortListeners finds the sockets with no remote end, whatever state Windows reports' -Condition (
         $wrongStates.Count -eq 2 -and @($wrongStates | Where-Object { $_.ProcessId -ne 11 }).Count -eq 0) -Detail "$($wrongStates.Count) listener(s)"
 
+    # -----------------------------------------------------------------------------------------
+    # portly on another PC (lib\Remote.ps1), against the fixture's stand-in for the main PC.
+    Write-Host ''
+    Write-Host 'portly on another PC' -ForegroundColor White
+    . (Join-Path $PSScriptRoot 'lib\Remote.ps1')
+    $remoteAddress = "http://localhost:$($ports.remote)"
+    $fakeValue = 'not-a-real-cookie'
+
+    $goodAddresses = @(
+        @('https://pc.example.ts.net/', 'https://pc.example.ts.net'),
+        @(' HTTPS://PC.example.ts.net:8443 ', 'https://pc.example.ts.net:8443'),
+        @('https://pc.example.ts.net:443', 'https://pc.example.ts.net'),
+        @('http://localhost:5758', 'http://localhost:5758'))
+    $addressProblems = @($goodAddresses | Where-Object { (ConvertTo-PtRemoteAddress $_[0]) -cne $_[1] } | ForEach-Object { "$($_[0]) -> $(ConvertTo-PtRemoteAddress $_[0])" })
+    Assert-That -Name 'ConvertTo-PtRemoteAddress takes https://<host>[:port], with or without a slash, and http://localhost' -Condition ($addressProblems.Count -eq 0) -Detail ($addressProblems -join '; ')
+    $badAddresses = @('pc.example.ts.net', 'http://pc.example.ts.net', 'https://u:p@pc.example.ts.net', 'https://pc.example.ts.net/x', 'https://pc.example.ts.net?q=1', 'https://pc.example.ts.net#x', 'ftp://pc.example.ts.net', '')
+    $addressProblems = @($badAddresses | Where-Object { $null -ne (ConvertTo-PtRemoteAddress $_) })
+    Assert-That -Name 'ConvertTo-PtRemoteAddress refuses a missing https, a path, a query and credentials' -Condition ($addressProblems.Count -eq 0) -Detail ($addressProblems -join '; ')
+
+    $connectionFile = Join-Path $workDir 'remote\connection.json'
+    Assert-That -Name 'Read-PtConnection without a file is nothing' -Condition ($null -eq (Read-PtConnection -Path $connectionFile))
+    Save-PtConnection -Path $connectionFile -Address $remoteAddress -Label 'Fixture command line' -Secret $fakeValue
+    Save-PtConnection -Path $connectionFile -Address $remoteAddress -Label 'Fixture command line' -Secret $fakeValue
+    $saved = Read-PtConnection -Path $connectionFile
+    Assert-That -Name 'Save-PtConnection then Read-PtConnection gives the address, label and device value back' -Condition (
+        $saved.Address -ceq $remoteAddress -and $saved.Label -ceq 'Fixture command line' -and $saved.Secret -ceq $fakeValue -and -not $saved.Problem) -Detail "$($saved.Problem)"
+    Assert-That -Name 'the connection file holds the device value encrypted' -Condition (
+        -not [System.IO.File]::ReadAllText($connectionFile).Contains($fakeValue))
+    $brokenFile = Join-Path $workDir 'remote\broken.json'
+    $brokenProblems = New-Object System.Collections.Generic.List[string]
+    foreach ($content in @('{', "{`"address`":`"$remoteAddress`",`"label`":`"x`",`"secret`":`"00ff`"}", '{}')) {
+        [System.IO.File]::WriteAllText($brokenFile, $content)
+        $broken = Read-PtConnection -Path $brokenFile
+        if ($null -eq $broken -or -not $broken.Problem -or $null -ne $broken.Secret -or -not (Test-Path -LiteralPath $brokenFile)) { $brokenProblems.Add($content) }
+    }
+    Assert-That -Name 'Read-PtConnection reports a file it cannot read (or another user wrote) and leaves it' -Condition ($brokenProblems.Count -eq 0) -Detail ($brokenProblems -join '; ')
+    Remove-PtConnection -Path $brokenFile
+    Assert-That -Name 'Remove-PtConnection removes the file' -Condition (-not (Test-Path -LiteralPath $brokenFile))
+
+    $health = Invoke-PtRemoteApi -Address $remoteAddress -Method GET -Path '/api/health'
+    Assert-That -Name 'Invoke-PtRemoteApi reads an answer' -Condition ($health.Status -eq 200 -and $health.Json.app -eq 'portly') -Detail "$($health.Status)"
+    $nobody = Invoke-PtRemoteApi -Address "http://localhost:$freePort" -Method GET -Path '/api/health' -TimeoutSeconds 5
+    $gateway = Invoke-PtRemoteApi -Address "http://localhost:$($ports.badGateway)" -Method GET -Path '/api/health'
+    Assert-That -Name 'Invoke-PtRemoteApi gives status 0 when nothing answers and keeps an error status' -Condition (
+        $nobody.Status -eq 0 -and $gateway.Status -eq 502) -Detail "$($nobody.Status) / $($gateway.Status)"
+    Assert-That -Name 'Get-PtCookieValue reads one Set-Cookie header' -Condition (
+        (Get-PtCookieValue -SetCookies @('a=1; Path=/', '__Host-portly_device=abc; Secure') -Name '__Host-portly_device') -ceq 'abc' -and
+        $null -eq (Get-PtCookieValue -SetCookies @('__Host-portly_enroll=; Max-Age=0') -Name '__Host-portly_enroll'))
+
+    # Both editions, whichever runs this script: DPAPI and System.Net.Http load differently in each.
+    $remoteProbe = Join-Path $workDir 'remote-probe.ps1'
+    [System.IO.File]::WriteAllLines($remoteProbe, [string[]]@(
+            'param([string]$Scripts, [string]$Path, [string]$Address)',
+            '$ErrorActionPreference = ''Stop''',
+            '. (Join-Path $Scripts ''lib\Common.ps1'')',
+            '. (Join-Path $Scripts ''lib\Remote.ps1'')',
+            'Save-PtConnection -Path $Path -Address $Address -Label ''probe'' -Secret ''not-a-real-cookie''',
+            '$saved = Read-PtConnection -Path $Path',
+            '$answer = Invoke-PtRemoteApi -Address $saved.Address -Method GET -Path ''/api/device'' -Cookie "__Host-portly_device=$($saved.Secret)"',
+            '"$($answer.Status) $($answer.Json.device.id)"'))
+    foreach ($engine in @((Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'),
+            "$((Get-Command -Name 'pwsh.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source)")) {
+        if (-not $engine -or -not (Test-Path -LiteralPath $engine)) { continue }
+        $previousPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $probed = "$(& $engine -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $remoteProbe -Scripts $PSScriptRoot -Path (Join-Path $workDir 'remote\probe.json') -Address $remoteAddress 2>&1)"
+        $ErrorActionPreference = $previousPreference
+        Assert-That -Name "a connection saved and used in $([System.IO.Path]::GetFileNameWithoutExtension($engine))" -Condition ($probed -ceq '200 dev-9') -Detail $probed
+    }
+
     # The installed-like launcher answers "running" for a port where Portly answers.
     $runningDir = Join-Path $workDir 'running\native-host'
     $runningPlan = New-PtNativeHostPlan -RepoRoot $repoRoot -NodeExe $checkNode -ExtensionId $hostId -Destination $runningDir

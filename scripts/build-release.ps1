@@ -57,7 +57,7 @@ $ReleasePlatform = 'win-x64'
 $ReleaseManifestName = 'portly-release.json'
 # The scripts an installed copy runs (the rest of scripts\ is for developing Portly).
 $ReleaseScripts = @('install.ps1', 'install-autostart.ps1', 'uninstall-autostart.ps1', 'install-cli.ps1', 'portly.ps1',
-    'start.ps1', 'status.ps1', 'README.md', 'lib\Common.ps1')
+    'start.ps1', 'status.ps1', 'README.md', 'lib\Common.ps1', 'lib\Remote.ps1')
 
 function Invoke-ReleaseProgram {
     param([Parameter(Mandatory)][string]$FilePath, [string[]]$Arguments = @(), [Parameter(Mandatory)][string]$WorkingDirectory)

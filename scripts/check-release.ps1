@@ -211,6 +211,8 @@ try {
         (Initialize-PtReleaseLinks -RepoRoot $app) -ieq (Join-Path $app 'node_modules\@portly\shared') -and
         (Test-Junction -Path (Join-Path $app 'node_modules\@portly\shared') -Target (Join-Path $app 'shared')))
 
+    Assert-That -Name 'the package has scripts\lib\Remote.ps1 (portly on another PC)' -Condition (
+        Test-Path -LiteralPath (Join-Path $app 'scripts\lib\Remote.ps1') -PathType Leaf)
     $cli = Join-Path $app 'scripts\portly.ps1'
     $cliVersion = Invoke-CheckScript -Path $cli -Arguments @('--version')
     Assert-That -Name 'the installed portly --version says it is a release install' -Condition (
