@@ -257,7 +257,7 @@ function Write-PtRemoteFailure {
     param([Parameter(Mandatory)]$Response, [Parameter(Mandatory)][string]$Address)
     if ($Response.Status -eq 0) {
         Write-PtFailure "Portly on the main PC is not reachable at $Address. Is it on, and is Tailscale connected here?"
-    } elseif ($Response.Status -in 502, 503, 504) {
+    } elseif ($Response.Status -in 502, 503, 504 -and -not (Get-PtProperty (Get-PtProperty $Response.Json 'error') 'code')) {
         Write-PtFailure "The main PC answers at $Address, but its Portly is not running (HTTP $($Response.Status)). Run portly start on the main PC."
     } elseif ($Response.Status -eq 401) {
         Write-PtFailure "The main PC no longer knows this PC (removed there, or unused for 30 days). Run portly disconnect, then portly connect $Address."

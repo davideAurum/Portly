@@ -1560,6 +1560,11 @@ try {
     $stopped = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $stoppedPc -Options @() }
     Assert-That -Name 'portly status behind a proxy whose Portly is down says to start it on the main PC' -Condition (
         $stopped.Code -eq 1 -and $stopped.Text.Contains('not running') -and $stopped.Text.Contains('portly start')) -Detail $stopped.Text
+    # Portly's own 502 (it cannot reach GitHub) carries an error code; a proxy's does not.
+    $ownRefusal = [pscustomobject]@{ Status = 502; Json = ('{"error":{"code":"provider_error","message":"x"}}' | ConvertFrom-Json); SetCookies = @() }
+    $ownText = @(Write-PtRemoteFailure -Response $ownRefusal -Address 'https://pc.example.ts.net' *>&1 | ForEach-Object { "$_" }) -join "`n"
+    Assert-That -Name 'a 502 that Portly itself sent is not reported as Portly not running' -Condition (
+        $ownText.Contains('HTTP 502') -and -not $ownText.Contains('not running')) -Detail $ownText
     $forgotten = [pscustomobject]@{ Address = $remoteAddress; Label = 'x'; Secret = 'not-a-real-other'; Problem = $null }
     $dropped = Invoke-CheckRemote { Invoke-PtRemoteStatus -Connection $forgotten -Options @() }
     Assert-That -Name 'portly status on a removed device says to disconnect and connect again, and keeps the file' -Condition (
