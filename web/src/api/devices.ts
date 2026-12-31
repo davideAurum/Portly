@@ -6,6 +6,7 @@
  * it must always show what the server trusts now, and it is polled while Settings > Devices is
  * open so a request from another PC shows up without a reload.
  */
+import { stopAutoConnect } from '../app/autoConnect.ts';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { z } from 'zod';
 import {
@@ -121,13 +122,15 @@ export async function createDeviceRequest(label: string, signal?: AbortSignal): 
 /**
  * `GET /api/devices/requests/suggestion`: the name to fill in for this PC (its computer name, when
  * the main PC's Tailscale can tell who is asking), or null: when the server has none, and on any
- * error, since the suggestion is a convenience and the form works without it.
+ * error, since the suggestion is a convenience and the form works without it. `autoApprove` says the
+ * main PC will approve this sender's request at once (Tailscale sign-in).
  */
-export async function fetchDeviceNameSuggestion(signal?: AbortSignal): Promise<string | null> {
+export async function fetchDeviceNameSuggestion(signal?: AbortSignal): Promise<DeviceNameSuggestion> {
   try {
-    return SuggestionReader.parse(await apiGet<unknown>('/api/devices/requests/suggestion', { signal })).label;
+    const answer = SuggestionReader.parse(await apiGet<unknown>('/api/devices/requests/suggestion', { signal }));
+    return { label: answer.label, autoApprove: answer.autoApprove === true };
   } catch {
-    return null;
+    return { label: null, autoApprove: false };
   }
 }
 
@@ -163,9 +166,16 @@ export function disconnectDevice(): Promise<void> {
   return apiDelete('/api/device');
 }
 
+export interface DeviceNameSuggestion {
+  label: string | null;
+  autoApprove: boolean;
+}
+
 export function useDisconnectDevice() {
   return useMutation({
     mutationFn: async () => {
+      // A deliberate disconnect: this browser must not sign itself in again.
+      stopAutoConnect();
       try {
         await disconnectDevice();
       } catch (error) {

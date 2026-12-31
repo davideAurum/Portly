@@ -24,7 +24,8 @@ export function localServerPageUrl(route: string, origin: string): string {
  * Portly on another PC (the main PC, ARCHITECTURE §20) is reached through Tailscale Serve, whose
  * addresses are `https://<pc>.<tailnet>.ts.net`. The Pages build's CSP allows exactly this source
  * (`web/vite.config.ts`), and {@link parseRemoteServerAddress} accepts only such hosts, so the
- * public site names no PC and no tailnet: each browser is told the address once.
+ * public site's CSP names no PC and no tailnet. A browser is told the address once, unless the site
+ * was built with it (`PORTLY_STATIC_HUB`).
  */
 export const REMOTE_SERVER_HOST_SUFFIX = '.ts.net';
 export const REMOTE_SERVER_CSP_SOURCE = `https://*${REMOTE_SERVER_HOST_SUFFIX}`;

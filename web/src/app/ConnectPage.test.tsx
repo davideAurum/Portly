@@ -5,7 +5,7 @@
  */
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeviceRequestCreateResponse, DeviceRequestStatusResponse } from '@portly/shared';
 import { mockError, renderWithProviders, type ApiMock } from '../test/render.tsx';
 import { ConnectPage, MisroutedPage } from './ConnectPage.tsx';
@@ -27,6 +27,39 @@ function polls(...answers: (DeviceRequestStatusResponse | ReturnType<typeof mock
 }
 
 describe('ConnectPage', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  const signIn = () =>
+    renderWithProviders(<ConnectPage reload={vi.fn()} pollMs={20} />, {
+      apiMocks: {
+        'GET /api/devices/requests/current': polls(mockError(404, 'not_found'), status('pending')),
+        'GET /api/devices/requests/suggestion': { label: 'STUDY-LAPTOP', autoApprove: true },
+        'POST /api/devices/requests': created(),
+      },
+    });
+
+  it('asks by itself, once per tab, when the main PC will approve this PC', async () => {
+    const first = signIn();
+    expect(await screen.findByText('K7Q-4MP')).toBeInTheDocument();
+    expect(first.requestsTo('POST /api/devices/requests')[0]?.body).toEqual({ label: 'STUDY-LAPTOP' });
+    first.unmount();
+    const again = signIn();
+    expect(await screen.findByDisplayValue('STUDY-LAPTOP')).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(again.requestsTo('POST /api/devices/requests')).toHaveLength(0);
+  });
+
+  it('does not ask by itself after a deliberate disconnect', async () => {
+    localStorage.setItem('portly:auto-connect-stopped', '1');
+    const t = signIn();
+    expect(await screen.findByDisplayValue('STUDY-LAPTOP')).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(t.requestsTo('POST /api/devices/requests')).toHaveLength(0);
+  });
+
   it('shows the form when there is no request yet, asks with the name, then waits with the code', async () => {
     const user = userEvent.setup();
     const t = renderWithProviders(<ConnectPage reload={vi.fn()} pollMs={20} />, {

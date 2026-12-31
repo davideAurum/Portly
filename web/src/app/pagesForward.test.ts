@@ -15,7 +15,7 @@ describe('forwardToPages', () => {
     const t = setup({ search: '?oauth=connected' });
     expect(await t.run()).toBe('forwarded');
     expect(t.probe).toHaveBeenCalledWith('https://user.github.io/', expect.any(AbortSignal));
-    expect(t.replace).toHaveBeenCalledWith('https://user.github.io/?oauth=connected#/settings/accounts');
+    expect(t.replace).toHaveBeenCalledWith('https://user.github.io/?oauth=connected&stay#/settings/accounts');
   });
 
   it('stays on #/pair, where a pairing is approved, without asking the server', async () => {
@@ -39,7 +39,7 @@ describe('forwardToPages', () => {
     for (const hash of ['#/settings/general', '#/settings/devices', '#/settings/diagnosticsx', '#/settings']) {
       const t = setup({ hash });
       expect(await t.run()).toBe('forwarded');
-      expect(t.replace).toHaveBeenCalledWith(`https://user.github.io/${hash}`);
+      expect(t.replace).toHaveBeenCalledWith(`https://user.github.io/?stay${hash}`);
     }
   });
 
@@ -77,7 +77,7 @@ describe('forwardToPages', () => {
   it('accepts a Pages build served on this PC over http', async () => {
     const t = setup({ pagesUrl: async () => 'http://localhost:5173/' });
     expect(await t.run()).toBe('forwarded');
-    expect(t.replace).toHaveBeenCalledWith('http://localhost:5173/#/settings/accounts');
+    expect(t.replace).toHaveBeenCalledWith('http://localhost:5173/?stay#/settings/accounts');
   });
 
   it('stays when the server cannot say where the Pages site is', async () => {

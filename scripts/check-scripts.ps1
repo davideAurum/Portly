@@ -2179,6 +2179,13 @@ try {
                     $publishDry.Text.Contains('Publish Portly ') -and $publishDry.Text.Contains('skipped (-NoPush)') -and
                     $publishDry.Text.Contains('Dry run complete: nothing was built, copied, committed or pushed.') -and
                     $pagesStatusBefore -eq '' -and $pagesStatusAfter -eq '' -and (Test-Path -LiteralPath (Join-Path $pagesRepo 'index.html') -PathType Leaf)) -Detail $publishDry.Text
+                $hubBefore = [System.Environment]::GetEnvironmentVariable('PORTLY_PUBLISH_HUB', 'User')
+                $publishHub = & $run 'publish-static.ps1' @('-PublicRepoPath', $pagesRepo, '-Base', '/pages/', '-Hub', 'https://desk.tail1234.ts.net/', '-DryRun', '-NoPush')
+                $publishBadHub = & $run 'publish-static.ps1' @('-PublicRepoPath', $pagesRepo, '-Base', '/pages/', '-Hub', 'https://example.com', '-DryRun', '-NoPush')
+                Assert-That -Name 'publish-static.ps1 -Hub shows the main PC in the dry run without remembering it, and refuses an address that is not on ts.net' -Condition (
+                    $publishHub.ExitCode -eq 0 -and $publishHub.Text.Contains('https://desk.tail1234.ts.net (the published site names it)') -and
+                    $publishBadHub.ExitCode -eq 1 -and $publishBadHub.Text.Contains('-Hub must be') -and
+                    [System.Environment]::GetEnvironmentVariable('PORTLY_PUBLISH_HUB', 'User') -ceq $hubBefore) -Detail ($publishHub.Text + $publishBadHub.Text)
                 $publishNoRemote = & $run 'publish-static.ps1' @('-PublicRepoPath', $pagesRepo, '-DryRun')
                 Assert-That -Name 'publish-static.ps1 refuses to plan a push when the target has no remote' -Condition (
                     $publishNoRemote.ExitCode -eq 1 -and $publishNoRemote.Text.Contains('nothing to push to')) -Detail $publishNoRemote.Text

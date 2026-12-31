@@ -287,6 +287,8 @@ describe('Devices settings', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Disconnect' }));
     await waitFor(() => expect(t.requestsTo('DELETE /api/device')).toHaveLength(1));
     await waitFor(() => expect(reload).toHaveBeenCalled());
+    // The connect screen that follows must not sign this browser in again.
+    expect(localStorage.getItem('portly:auto-connect-stopped')).toBe('1');
   });
 
   it('on the Pages site paired on the main PC approves and denies, and removes PCs, as Portly’s own page does', async () => {

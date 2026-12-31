@@ -109,6 +109,31 @@ Good to know:
   out on its own after a while.
 - Your login is never shown in Portly's pages or written to its logs.
 
+## Going to the main PC without asking
+
+Browsers forget: clearing site data removes a PC's login and the addresses the Pages site
+remembered. To make opening your Pages site end up connected anyway:
+
+1. Turn on Tailscale sign-in on the main PC (above).
+2. Publish the site with the main PC's address:
+   `scripts\publish-static.ps1 -PublicRepoPath <folder> -Hub https://<pc>.<tailnet>.ts.net`
+   (or the `hub` input of the *Publish static site* workflow).
+
+A browser with no login that opens the site's dashboard is then sent to that address, and the
+connect screen there asks by itself; with Tailscale sign-in that needs no click. If the main PC
+does not answer within 3 seconds, the site loads as before. The browser may ask once whether the
+site may reach devices on your network (the site waits 20 seconds for that answer).
+
+- **To stay on the site**, add `?stay` to its address (`https://<user>.github.io/?stay`). The browser
+  remembers it until you choose **Go to the main PC** on the connect page (`#/connect`).
+- **On the main PC**, its own page and the extension's New Tab add `?stay` when they open the
+  site, so it does not become a client of itself. Opening the site by hand there, in a browser that
+  never came through either and is not paired, does send it to the Tailscale address.
+- **After disconnecting** on the site, that browser stays on the site.
+- **After Disconnect this PC** at the Tailscale address, that browser no longer asks by itself;
+  choose **Ask to connect**.
+- **The published site names your main PC.** Nobody outside your tailnet can reach it.
+
 ## Connecting another PC
 
 There are two ways in, and both reach the same Portly on the main PC. On the other PC, run **step 1**

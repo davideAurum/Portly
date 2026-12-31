@@ -80,6 +80,7 @@
  * runs under fake timers in tests. `boot.ts` builds the page's instance from the browser's.
  */
 import { PORTLY_API_VERSION, type LogLevel } from '@portly/shared';
+import { stayKey } from './stay.ts';
 import type { Backend } from '../capabilities.ts';
 import type { PageEvent, PageSignals } from './page.ts';
 import {
@@ -1130,6 +1131,12 @@ export function createLocalServerController(deps: LocalServerControllerDeps): Hy
       store.clear(current.token);
     }
     record = store.read();
+    // A deliberate disconnect: the next load must not go to the main PC and connect again.
+    try {
+      deps.localStorage?.setItem(stayKey(import.meta.env.BASE_URL), '1');
+    } catch {
+      // No storage: nothing redirects either.
+    }
     removeItem(deps.localStorage, deps.serverCacheKey);
     store.setLastMode('browser');
     update(recordFields());

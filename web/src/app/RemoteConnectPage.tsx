@@ -13,12 +13,14 @@
  * A browser already paired with Portly on this PC, or already connected, is told so instead: one
  * server per browser.
  */
+import { HUB_ORIGIN } from '../localServer/config.ts';
+import { stayKey } from '../localServer/stay.ts';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ArrowLeft, Globe, Link2, Monitor } from 'lucide-react';
 import { forgetHub, hubFromHash, readHubs } from '../localServer/hubs.ts';
 import { useLocalServer } from '../localServer/store.ts';
 import { REMOTE_SERVER_HOST_SUFFIX, parseRemoteServerAddress } from '../localServer/origin.ts';
-import { browserLocalStorage, browserSessionStorage, type StorageLike } from '../localServer/pairing.ts';
+import { browserLocalStorage, browserSessionStorage, type StorageLike, removeItem } from '../localServer/pairing.ts';
 import { checkRemoteServer, createRemoteConnectClient, type RemoteCheckResult } from '../localServer/remote.ts';
 import type { FetchLike } from '../localServer/probe.ts';
 import { Badge } from '../ui/Badge.tsx';
@@ -30,6 +32,8 @@ import { ConnectPage, ConnectPanel } from './ConnectPage.tsx';
 import styles from './PairPage.module.css';
 
 export interface RemoteConnectPageProps {
+  /** The main PC the site was published with, or `''` (default: the build's). */
+  hub?: string;
   /** Overrides for tests; the defaults are the browser's. */
   fetch?: FetchLike;
   local?: StorageLike | null;
@@ -57,7 +61,7 @@ const CHECK_MESSAGES: Readonly<Record<Exclude<RemoteCheckResult['kind'], 'ok'>, 
 
 type Stage = { kind: 'address'; error: string | null } | { kind: 'checking' } | { kind: 'connect'; origin: string; instanceId: string };
 
-export function RemoteConnectPage({ fetch: fetchImpl, local, session, now, reload = reloadHome, pollMs }: RemoteConnectPageProps = {}) {
+export function RemoteConnectPage({ fetch: fetchImpl, local, session, now, reload = reloadHome, pollMs, hub = HUB_ORIGIN }: RemoteConnectPageProps = {}) {
   const state = useLocalServer();
   const localStorage = local === undefined ? browserLocalStorage() : local;
   const sessionStorage = session === undefined ? browserSessionStorage() : session;
@@ -171,6 +175,14 @@ export function RemoteConnectPage({ fetch: fetchImpl, local, session, now, reloa
         Portly runs on one PC, the main PC. This PC can use it through this same site: {rows.length === 0 ? 'enter' : 'choose'} the main
         PC’s Tailscale address, then approve this browser on the main PC. Nothing of Portly needs to be installed here, but Tailscale does, signed in to the same tailnet.
       </p>
+      {hub !== '' ? (
+        <p className={styles.text}>
+          <a href={`${hub}/`} onClick={() => removeItem(localStorage, stayKey(import.meta.env.BASE_URL))}>
+            Go to the main PC
+          </a>{' '}
+          to use Portly from its own address.
+        </p>
+      ) : null}
       {rows.length > 0 ? (
         <ul className={styles.hubs} aria-label="Addresses you can connect to">
           {rows.map((origin) => {

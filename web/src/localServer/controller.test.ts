@@ -45,6 +45,7 @@ import {
   ServerModeEndedError,
   createLocalServerController,
 } from './controller.ts';
+import { stayKey } from './stay.ts';
 import { MODE_SWITCH_TOAST_KEY, PAIRING_NONCE_KEY } from './pairing.ts';
 
 beforeEach(() => {
@@ -1326,6 +1327,8 @@ describe('actions', () => {
     expect(new Headers(init?.headers).get('X-Portly')).toBe('1');
     expect(h.store.read()).toBeNull();
     expect(h.local.getItem(SERVER_CACHE_KEY)).toBeNull();
+    // The next load of the site must not go to the main PC and connect again.
+    expect(h.local.getItem(stayKey(import.meta.env.BASE_URL))).toBe('1');
     expect(h.store.lastMode()).toBe('browser');
     expect(h.reload).toHaveBeenCalledTimes(1);
     expect(toast(h)).toBe('browser:disconnected');

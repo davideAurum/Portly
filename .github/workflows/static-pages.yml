@@ -49,6 +49,11 @@ on:
         required: true
         default: '/'
         type: string
+      hub:
+        description: 'Optional: https://<pc>.<tailnet>.ts.net of your main PC. Browsers without a login are sent there; the published site names it.'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -106,6 +111,7 @@ jobs:
       - name: Build the browser-only site
         env:
           PORTLY_STATIC_BASE: ${{ inputs.base }}
+          PORTLY_STATIC_HUB: ${{ inputs.hub }}
         run: |
           npm run build:static
           test -f web/dist-static/index.html

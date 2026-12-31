@@ -26,6 +26,7 @@ export default defineConfig({
           // UI tests call `setCapabilitiesForTests` (src/capabilities.ts) when they need the Pages build.
           __PORTLY_STATIC__: 'false',
           __PORTLY_LOCAL_SERVER__: JSON.stringify(''),
+          __PORTLY_STATIC_HUB__: JSON.stringify(''),
         },
         test: {
           name: 'web',
@@ -42,6 +43,7 @@ export default defineConfig({
           __APP_UPDATED__: JSON.stringify('2026-01-15T14:30:00Z'),
           __PORTLY_STATIC__: 'true',
           __PORTLY_LOCAL_SERVER__: JSON.stringify(''),
+          __PORTLY_STATIC_HUB__: JSON.stringify(''),
         },
         test: {
           name: 'static',

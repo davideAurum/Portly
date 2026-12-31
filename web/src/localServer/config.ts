@@ -10,3 +10,6 @@ export const LOCAL_SERVER_ORIGIN: string = __PORTLY_LOCAL_SERVER__;
 
 /** True when this Pages build may look for, pair with and use the Portly server on this PC. */
 export const HYBRID_ENABLED: boolean = STATIC_BUILD && LOCAL_SERVER_ORIGIN !== '';
+
+/** The main PC this Pages build sends a browser without a login to, or `''`. */
+export const HUB_ORIGIN: string = __PORTLY_STATIC_HUB__;

@@ -191,5 +191,11 @@ export type DeviceApproveResponse = z.output<typeof DeviceApproveResponseSchema>
  * `GET /api/devices/requests/suggestion`: the name the connect screen fills in for the asking PC
  * (its computer name, when the main PC's Tailscale can tell who is asking), or null.
  */
-export const DeviceNameSuggestionResponseSchema = z.object({ label: DeviceLabelSchema.nullable() }).strict();
+export const DeviceNameSuggestionResponseSchema = z
+  .object({
+    label: DeviceLabelSchema.nullable(),
+    /** Present when this sender's request will be approved at once (Tailscale sign-in). */
+    autoApprove: z.boolean().optional(),
+  })
+  .strict();
 export type DeviceNameSuggestionResponse = z.output<typeof DeviceNameSuggestionResponseSchema>;

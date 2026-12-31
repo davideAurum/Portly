@@ -278,6 +278,16 @@ describe('devices routes', () => {
       expect(lookup).toHaveBeenCalledTimes(1);
     });
 
+    it('says the request will be approved only when Tailscale names the configured login', async () => {
+      ctx.close();
+      setup({ ...TEST_REMOTE_ENV, PORTLY_REMOTE_LOGIN: 'owner@example.invalid' }, { lookup });
+      const ask = async (extra: Record<string, string>) =>
+        (await json<DeviceNameSuggestionResponse>('GET', '/api/devices/requests/suggestion', { headers: remoteHeaders(null, extra) })).body;
+      expect(await ask({ 'Tailscale-User-Login': 'owner@example.invalid' })).toEqual({ label: null, autoApprove: true });
+      expect(await ask({ 'Tailscale-User-Login': 'someone@example.invalid' })).toEqual({ label: null });
+      expect(await ask({})).toEqual({ label: null });
+    });
+
     it('answers no name when Tailscale has none, or when no address was forwarded', async () => {
       const unknown = await json<DeviceNameSuggestionResponse>('GET', '/api/devices/requests/suggestion', {
         headers: remoteHeaders(null, { 'X-Forwarded-For': '100.64.0.9' }),

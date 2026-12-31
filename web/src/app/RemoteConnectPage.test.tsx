@@ -3,7 +3,7 @@
  * used), then the connect screen against that address, ending in a saved connection and a reload;
  * a browser that already uses a Portly is told so instead.
  */
-import { act, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PORTLY_API_VERSION } from '@portly/shared';
@@ -15,6 +15,7 @@ import type { FetchLike } from '../localServer/probe.ts';
 import { setLocalServerController } from '../localServer/store.ts';
 import type { LocalServerState } from '../localServer/types.ts';
 import { renderWithProviders } from '../test/render.tsx';
+import { stayKey } from '../localServer/stay.ts';
 import { RemoteConnectPage } from './RemoteConnectPage.tsx';
 
 const REMOTE = 'https://desk.tail1234.ts.net';
@@ -90,6 +91,18 @@ describe('RemoteConnectPage', () => {
     approved = true;
     await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
     expect(createPairingStore(local).read()).toMatchObject({ remoteOrigin: REMOTE, token: 'D'.repeat(43), instanceId: 'instance-A' });
+  });
+
+  it('offers the main PC the site was published with, and forgets ?stay when it is chosen', () => {
+    setCapabilitiesForTests(capabilitiesFor(true, 'browser'));
+    plug({});
+    const local = memoryStorage();
+    local.setItem(stayKey(import.meta.env.BASE_URL), '1');
+    renderWithProviders(<RemoteConnectPage hub={REMOTE} local={local} session={memoryStorage()} />);
+    const link = screen.getByRole('link', { name: 'Go to the main PC' });
+    expect(link).toHaveAttribute('href', `${REMOTE}/`);
+    fireEvent.click(link);
+    expect(local.getItem(stayKey(import.meta.env.BASE_URL))).toBeNull();
   });
 
   it('says why an address cannot be used', async () => {

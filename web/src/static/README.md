@@ -181,3 +181,6 @@ headers; `connect-src` gains the local server origin and `https://*.ts.net`, for
 Tailscale Serve, `localServer/remote.ts`). `web/public/.nojekyll` ships in the output so GitHub
 Pages never runs Jekyll. Publishing: `scripts/publish-static.ps1` (manual, to a local clone of
 the public repository) or `.github/workflows/static-pages.yml` (manual dispatch, deploy key).
+
+`PORTLY_STATIC_HUB` (unset by default): the main PC's `https://<pc>.<tailnet>.ts.net`; a browser
+with no login is sent there (`app/hubRedirect.ts`, ARCHITECTURE section 20).

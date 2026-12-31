@@ -162,7 +162,7 @@ describe('createRemoteConnectClient', () => {
   });
 
   it('asks for the name to suggest, and answers null on any failure', async () => {
-    expect(await setup(() => jsonResponse({ label: 'DESK-LAPTOP' })).client.suggestion()).toBe('DESK-LAPTOP');
-    expect(await setup(() => jsonResponse({ error: { code: 'internal', message: 'x' } }, 500)).client.suggestion()).toBeNull();
+    expect(await setup(() => jsonResponse({ label: 'DESK-LAPTOP' })).client.suggestion()).toEqual({ label: 'DESK-LAPTOP', autoApprove: false });
+    expect(await setup(() => jsonResponse({ error: { code: 'internal', message: 'x' } }, 500)).client.suggestion()).toEqual({ label: null, autoApprove: false });
   });
 });
