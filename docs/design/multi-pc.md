@@ -272,6 +272,7 @@ API and ran against a scratch server without a Pages site.
 The owner's ask: every PC types the same address, the Pages site, whether Portly runs on it or
 on the main PC; the site is the front of whatever server is behind it. Decided with the owner:
 the address of the main PC is typed once per browser, never built into the public site.
+(Changed on 2026-12-31: a site may be published with it, [hub-redirect.md](hub-redirect.md).)
 
 - **Why the device cookie cannot do it.** The site and the server are different sites, and a
   browser sends no `SameSite=Strict` cookie cross-site. So the Pages site gets the same secrets in
@@ -290,7 +291,7 @@ the address of the main PC is typed once per browser, never built into the publi
   The connect page (`#/connect`) takes the address, checks that it answers `remote: true`, and
   shows the server build's connect screen against it.
 - **Privacy.** The site's CSP allows `https://*.ts.net` and the address field accepts only such
-  hosts, so the public site names no PC or tailnet. Another reverse proxy still works through its
+  hosts, so the public site names no PC or tailnet (unless built with `PORTLY_STATIC_HUB`). Another reverse proxy still works through its
   own address, not through the site.
 - **Local network access.** A tailnet address (100.64.0.0/10) counts as the local network in
   Chromium, so the browser asks once, on the connect page's first request. The requests carry no

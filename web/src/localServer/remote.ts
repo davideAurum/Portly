@@ -17,6 +17,7 @@
  * Whatever the address answers is untrusted input: every answer is read with the shared schemas,
  * and secrets are never logged.
  */
+import type { DeviceNameSuggestion } from '../api/devices.ts';
 import {
   DEVICE_ENROLL_HEADER,
   DeviceNameSuggestionResponseSchema,
@@ -72,8 +73,8 @@ export interface ConnectClient {
   /** The state of this browser's request, or null when there is none. */
   status(signal?: AbortSignal): Promise<DeviceRequestStatusResponse | null>;
   create(label: string, signal?: AbortSignal): Promise<DeviceRequestCreateResponse>;
-  /** The name to fill in (the PC's computer name, when the main PC can tell), or null. */
-  suggestion(signal?: AbortSignal): Promise<string | null>;
+  /** The name to fill in (the PC's computer name, when the main PC can tell), and whether it approves at once. */
+  suggestion(signal?: AbortSignal): Promise<DeviceNameSuggestion>;
 }
 
 export interface RemoteConnectEnv {
@@ -102,6 +103,8 @@ async function errorOf(res: Response): Promise<ApiError> {
 }
 
 /** Step 2: the connect screen's requests, against Portly on another PC. */
+const NO_SUGGESTION: DeviceNameSuggestion = Object.freeze({ label: null, autoApprove: false });
+
 export function createRemoteConnectClient(env: RemoteConnectEnv): ConnectClient {
   const call = async (path: string, init: { method?: string; body?: unknown; enroll?: string; signal?: AbortSignal }): Promise<Response> => {
     const headers = new Headers({ 'X-Portly': '1', Accept: 'application/json' });
@@ -172,10 +175,11 @@ export function createRemoteConnectClient(env: RemoteConnectEnv): ConnectClient 
     async suggestion(signal) {
       try {
         const res = await call('/api/devices/requests/suggestion', { signal });
-        if (!res.ok) return null;
-        return SuggestionReader.parse(await res.json()).label;
+        if (!res.ok) return NO_SUGGESTION;
+        const answer = SuggestionReader.parse(await res.json());
+        return { label: answer.label, autoApprove: answer.autoApprove === true };
       } catch {
-        return null;
+        return NO_SUGGESTION;
       }
     },
   };

@@ -296,7 +296,7 @@ describe('new tab: following what Portly on this PC says', () => {
     const result = await t.page.start();
     assert.equal(result.ok, true);
     assert.equal(t.fetch.calls[0].url, 'http://localhost:5757/api/health');
-    assert.deepEqual(t.location.replaced, [SITE]);
+    assert.deepEqual(t.location.replaced, [`${SITE}?stay`]);
     assert.equal(t.page.opens, 'pages');
     assert.deepEqual(storage.data, { serverSite: { port: 5757, pagesUrl: SITE } });
     assert.deepEqual(sendMessage.calls, [], 'Portly already answers: no warm-up needed');
@@ -322,7 +322,7 @@ describe('new tab: following what Portly on this PC says', () => {
   it('pages target without any address: checks Portly and opens the site it names', async () => {
     const t = setup({ storage: createStorage({ target: 'pages' }), fetch: createFetch(healthNaming(SITE)) });
     await t.page.start();
-    assert.deepEqual(t.location.replaced, [SITE]);
+    assert.deepEqual(t.location.replaced, [`${SITE}?stay`]);
   });
 
   it('local target: records what Portly says but still opens Portly itself', async () => {
@@ -339,7 +339,7 @@ describe('new tab: following what Portly on this PC says', () => {
     await t.page.start();
     assert.equal(t.state(), 'starting');
     await t.timers.advance(400);
-    assert.deepEqual(t.location.replaced, [SITE]);
+    assert.deepEqual(t.location.replaced, [`${SITE}?stay`]);
     assert.equal(t.timers.pending, 0);
     assert.deepEqual(storage.data, { serverSite: { port: 5757, pagesUrl: SITE } });
   });
@@ -348,13 +348,13 @@ describe('new tab: following what Portly on this PC says', () => {
     const hash = `#/add-bookmark?${new URLSearchParams({ url: 'https://example.com/' }).toString()}`;
     const t = setup({ storage: createStorage(), fetch: createFetch(healthNaming(SITE)), hash });
     await t.page.start();
-    assert.deepEqual(t.location.replaced, [`${SITE}${hash}`]);
+    assert.deepEqual(t.location.replaced, [`${SITE}?stay${hash}`]);
   });
 
   it('a failing storage write does not stop the redirect', async () => {
     const t = setup({ storage: createStorage({}, { failSet: true }), fetch: createFetch(healthNaming(SITE)) });
     await t.page.start();
-    assert.deepEqual(t.location.replaced, [SITE]);
+    assert.deepEqual(t.location.replaced, [`${SITE}?stay`]);
   });
 });
 

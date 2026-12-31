@@ -62,6 +62,12 @@
     CNAME, README.md, .nojekyll, .gitattributes and anything else stay. .nojekyll and .gitattributes
     are written at the root. Use it for a <user>.github.io repository that may hold other pages.
 
+.PARAMETER Hub
+    Address of the main PC (https://<pc>.<tailnet>.ts.net) to build into the site: a browser with
+    no login there is sent to it (docs\design\hub-redirect.md). The published site then names that
+    PC. A real run remembers it in the user variable PORTLY_PUBLISH_HUB, so a later publish keeps
+    it; -Hub off builds without one and forgets it.
+
 .PARAMETER Message
     Commit message. Default: "Publish Portly <version> (<date>)".
 
@@ -91,6 +97,7 @@ param(
     [ValidateNotNullOrEmpty()][string]$Base,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._-]*$')][string]$Subfolder,
     [ValidateNotNullOrEmpty()][string]$Message,
+    [AllowEmptyString()][string]$Hub,
     [switch]$DryRun,
     [switch]$NoPush,
     [switch]$ReplaceEverything
@@ -102,6 +109,18 @@ if (-not $PSBoundParameters.ContainsKey('Base')) {
     if ($PSBoundParameters.ContainsKey('Subfolder')) { $Base = "/$Subfolder/" }
 }
 . (Join-Path $PSScriptRoot 'lib\Common.ps1')
+
+# The main PC built into the site: -Hub, else the one the last real publish with -Hub remembered.
+$PtHubVariable = 'PORTLY_PUBLISH_HUB'
+$HubGiven = $PSBoundParameters.ContainsKey('Hub')
+if (-not $HubGiven) { $Hub = [System.Environment]::GetEnvironmentVariable($PtHubVariable, 'User') }
+$Hub = "$Hub".Trim().TrimEnd('/').ToLowerInvariant()
+# 'off' as well as '': Windows PowerShell can drop an empty argument passed to -File.
+if ($Hub -eq 'off') { $Hub = '' }
+if ($Hub -ne '' -and $Hub -notmatch '^https://[a-z0-9-]+\.[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net$') {
+    Write-PtFailure "-Hub must be an https://<pc>.<tailnet>.ts.net address (got $Hub)."
+    exit 1
+}
 
 # Files of the public repository that are not part of the build and survive a publish.
 $PtPublishKeep = @('CNAME', 'README.md')
@@ -160,24 +179,27 @@ function Get-PtNormalizedPath {
     return $full.TrimEnd('\')
 }
 
-# Runs `npm run build:static` with PORTLY_STATIC_BASE for this process only.
+# Runs `npm run build:static` with PORTLY_STATIC_BASE and PORTLY_STATIC_HUB for this process only.
 function Invoke-PtStaticBuild {
-    param([Parameter(Mandatory)][string]$RepoRoot, [Parameter(Mandatory)][string]$BasePath)
+    param([Parameter(Mandatory)][string]$RepoRoot, [Parameter(Mandatory)][string]$BasePath, [AllowEmptyString()][string]$HubOrigin)
     $npm = Get-Command -Name 'npm.cmd' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($null -eq $npm) {
         throw 'npm.cmd was not found on PATH (it is installed with Node.js).'
     }
     $saved = [System.Environment]::GetEnvironmentVariable('PORTLY_STATIC_BASE', 'Process')
+    $savedHub = [System.Environment]::GetEnvironmentVariable('PORTLY_STATIC_HUB', 'Process')
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     Push-Location -LiteralPath $RepoRoot
     try {
         [System.Environment]::SetEnvironmentVariable('PORTLY_STATIC_BASE', $BasePath, 'Process')
+        [System.Environment]::SetEnvironmentVariable('PORTLY_STATIC_HUB', $HubOrigin, 'Process')
         & $npm.Source run build:static | Out-Host
         $exitCode = $LASTEXITCODE
     } finally {
         Pop-Location
         [System.Environment]::SetEnvironmentVariable('PORTLY_STATIC_BASE', $saved, 'Process')
+        [System.Environment]::SetEnvironmentVariable('PORTLY_STATIC_HUB', $savedHub, 'Process')
         $ErrorActionPreference = $previous
     }
     if ($exitCode -ne 0) { throw "npm run build:static failed (exit code $exitCode)." }
@@ -597,6 +619,9 @@ if ($DryRun) {
     Write-PtStep 'Publish plan (dry run - nothing is built or changed)'
     Write-PtField -Name 'Portly' -Value $plan.RepoRoot
     Write-PtField -Name 'Build' -Value "npm run build:static  (PORTLY_STATIC_BASE=$Base)"
+    $hubText = 'none'
+    if ($Hub -ne '') { $hubText = "$Hub (the published site names it)" }
+    Write-PtField -Name 'Main PC' -Value $hubText
     $outputState = 'not built yet; the build creates it'
     if ($buildFiles.Count -gt 0) { $outputState = "$($buildFiles.Count) file(s) from an earlier build; the build replaces them" }
     Write-PtField -Name 'Output' -Value "$($plan.DistStatic)  ($outputState)"
@@ -639,7 +664,12 @@ try {
     }
 
     Write-PtStep "Building the browser-only site: npm run build:static (PORTLY_STATIC_BASE=$Base)"
-    Invoke-PtStaticBuild -RepoRoot $plan.RepoRoot -BasePath $Base
+    Invoke-PtStaticBuild -RepoRoot $plan.RepoRoot -BasePath $Base -HubOrigin $Hub
+    if ($HubGiven) {
+        $remember = $Hub
+        if ($remember -eq '') { $remember = $null }
+        [System.Environment]::SetEnvironmentVariable($PtHubVariable, $remember, 'User')
+    }
     $indexHtml = Join-Path $plan.DistStatic 'index.html'
     if (-not (Test-Path -LiteralPath $indexHtml -PathType Leaf)) {
         throw 'npm run build:static finished but web\dist-static\index.html is missing.'

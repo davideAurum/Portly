@@ -341,7 +341,9 @@ export function createNewTabPage(env) {
     if (pagesUrl !== null) opens = TARGET.pages;
     knownSite = await rememberServerSite(env.storage, port, health, knownSite);
     if (destroyed) return;
-    env.location.replace(pagesUrl !== null ? `${pagesUrl}${passOn}` : `${newTabUrl(port)}${passOn}`);
+    // `?stay`: Portly runs on this PC, so a site published with the main PC's address must not
+    // send this PC there.
+    env.location.replace(pagesUrl !== null ? `${pagesUrl}?stay${passOn}` : `${newTabUrl(port)}${passOn}`);
   }
 
   /** Shows the "Portly isn't running" card (with the last start attempt's outcome, if any). */

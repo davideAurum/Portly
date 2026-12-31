@@ -31,6 +31,7 @@ import { Field } from '../ui/Field.tsx';
 import { Input } from '../ui/Input.tsx';
 import { SkeletonLines } from '../ui/Skeleton.tsx';
 import { errorMessage } from '../ui/toast.ts';
+import { allowAutoConnect, takeAutoConnect } from './autoConnect.ts';
 import styles from './PairPage.module.css';
 
 /** How often the waiting page asks whether it was approved, and while the tab is hidden. */
@@ -153,8 +154,11 @@ export function ConnectPage({
     if (state.kind !== 'ask' || suggestionAsked.current) return;
     suggestionAsked.current = true;
     const controller = new AbortController();
-    void client.suggestion(controller.signal).then((suggested) => {
-      if (suggested !== null && mounted.current && !labelTouched.current) setLabel(suggested);
+    void client.suggestion(controller.signal).then(({ label: suggested, autoApprove }) => {
+      if (!mounted.current || labelTouched.current) return;
+      if (suggested !== null) setLabel(suggested);
+      // Only the hub's own screen signs in by itself, not the Pages site's.
+      if (autoApprove && client === SERVER_CLIENT && takeAutoConnect()) void send(suggested ?? defaultLabel);
     });
     return () => controller.abort();
   }, [state.kind]);
@@ -200,10 +204,15 @@ export function ConnectPage({
     reload();
   }, [state.kind, reload]);
 
-  const ask = async (event: FormEvent) => {
+  const ask = (event: FormEvent) => {
     event.preventDefault();
     const name = label.trim();
     if (name === '') return;
+    allowAutoConnect();
+    void send(name);
+  };
+
+  const send = async (name: string) => {
     setSending(true);
     try {
       const created = await client.create(name);
@@ -285,7 +294,7 @@ export function ConnectPage({
             <strong>Settings → Devices</strong>. Once approved, this PC can use Portly like the main one, except for what needs the main PC
             itself, such as signing in to Google and Microsoft accounts, resetting credentials and approving other PCs.
           </p>
-          <form onSubmit={(event) => void ask(event)} className={styles.form}>
+          <form onSubmit={ask} className={styles.form}>
             <Field label="Name of this PC" help="Shown on the main PC when approving, and in its list of connected PCs.">
               <Input
                 value={label}

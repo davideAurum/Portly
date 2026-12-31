@@ -276,6 +276,11 @@ Anything that is not on this PC (for example `http://example.com`) fails the bui
 its pairing token there. The address is added to the site's Content-Security-Policy
 (`connect-src`) and nothing else: Portly's images reach the page as `blob:` / `data:` URLs.
 
+`PORTLY_STATIC_HUB` (unset by default) is the address of your main PC,
+`https://<pc>.<tailnet>.ts.net`. A browser with no login is sent there; see
+[Going to the main PC without asking](other-pcs.md#going-to-the-main-pc-without-asking).
+Anything else in it fails the build, and so does setting it with `PORTLY_STATIC_SERVER=off`.
+
 ## Build it
 
 ```powershell
@@ -349,6 +354,7 @@ for byte whatever the clone's line-ending setting) in and stages exactly those f
 | `-PublicRepoPath <folder>` | The local clone of the public repository (required; its checked-out branch is the one Pages deploys from). Everything tracked in it except `CNAME` and `README.md` is deleted. |
 | `-Base </repo/>` | The site's URL path; default `/` (`/<name>/` with `-Subfolder`). Same rule as `PORTLY_STATIC_BASE`. |
 | `-Subfolder <name>` | Publish into the folder `<name>/` of the repository (for example `portly` for `https://<user>.github.io/portly/`) and replace only that folder; other files and sites in the repository stay. The first time, the old Portly files at the repository root are removed by name, once, while the root `index.html` is still a Portly build. |
+| `-Hub <address>` | Your main PC (`https://<pc>.<tailnet>.ts.net`), built into the site as `PORTLY_STATIC_HUB`. A real run remembers it in the user variable `PORTLY_PUBLISH_HUB`, so later publishes keep it; `-Hub off` builds without one and forgets it. |
 | `-Message "<text>"` | Commit message; default `Publish Portly <version> (<date>)`. |
 | `-DryRun` | Fetch the upstream, print the plan — what would be fast-forwarded, built, removed, copied, committed, pushed — and change nothing else (no build either). It refuses exactly what a real run refuses. |
 | `-NoPush` | Commit, but leave the push to you. |
@@ -383,7 +389,7 @@ To update the site after pulling new Portly code, run the same command again.
 
 `.github\workflows\static-pages.yml` does the same from GitHub's servers. It runs **only when you
 start it** (Actions → *Publish static site* → **Run workflow**, with the inputs `public_repo`
-= `<user>/portly-pages` and `base`); nothing is published on push. It builds with Node 26 and
+= `<user>/portly-pages`, `base` and, optionally, `hub`); nothing is published on push. It builds with Node 26 and
 pushes `web\dist-static` to the public repository's `gh-pages` branch with
 [peaceiris/actions-gh-pages](https://github.com/peaceiris/actions-gh-pages) (set that
 repository's Pages source to `gh-pages` / root). Like the script, it replaces that branch

@@ -20,3 +20,10 @@ declare const __PORTLY_STATIC__: boolean;
  * `''` in the server build. Injected by Vite `define`; read it through `src/localServer/config.ts`.
  */
 declare const __PORTLY_LOCAL_SERVER__: string;
+
+/**
+ * Origin of the owner's main PC (`https://<pc>.<tailnet>.ts.net`, `PORTLY_STATIC_HUB` at build time),
+ * which a browser without a login is sent to (`app/hubRedirect.ts`); `''` when the site was built
+ * without one and in the server build. Read it through `src/localServer/config.ts`.
+ */
+declare const __PORTLY_STATIC_HUB__: string;

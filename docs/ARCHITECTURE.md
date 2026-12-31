@@ -498,7 +498,7 @@ Update. The server still only starts its fixed updater task.
   uploads), `https://my.microsoftpersonalcontent.com` (launch pad sync's OneDrive downloads: the only download host
   seen for a personal account; [design](design/launchpad-sync.md) section 4), and in hybrid mode the local server origin
   (`PORTLY_STATIC_SERVER`, §16) and `https://*.ts.net` (Portly on another PC through Tailscale Serve, §20: the site
-  names no PC or tailnet, so the source is the suffix); there is no `frame-ancestors` (a meta tag cannot set it). The `script-src` invariant
+  names no PC or tailnet in it, so the source is the suffix); there is no `frame-ancestors` (a meta tag cannot set it). The `script-src` invariant
   applies here too.
 - **`/api` JSON:** `Cache-Control: no-store`.
 - **`/api/icons/:id`, `/api/uploads/:id`:** `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`,
@@ -1002,8 +1002,8 @@ origin, 409 `conflict` from this PC's own page; 429 `rate_limited` with `Retry-A
 `GET /api/devices/requests/current` [enrollment] → `{status: pending|approved|denied|expired, id, code, expiresAt,
 device|null}` for the enrollment cookie (`approved` sets the device cookie and clears the enrollment one; asked again
 before the device's first use, the same device gets a fresh cookie; 404 without a cookie or for one the server does
-not know) · `GET /api/devices/requests/suggestion` [enrollment] → `{label|null}`: the name the connect screen fills
-in, from the last `X-Forwarded-For` entry through Tailscale on this PC (§20; null from this PC's own page, without
+not know) · `GET /api/devices/requests/suggestion` [enrollment] → `{label|null, autoApprove?}`: the name the connect screen fills
+in (`autoApprove: true` when this sender's request would be approved at once, Tailscale sign-in), from the last `X-Forwarded-For` entry through Tailscale on this PC (§20; null from this PC's own page, without
 the header, or when Tailscale cannot say) · `GET /api/devices` [paired] → `{remoteOrigin|null, devices: {id, label, browser, scope, createdAt, lastUsedAt|null,
 current}[], requests: {id, code, label, browser, scope, createdAt, expiresAt}[]}` · `POST /api/devices/requests/:id/approve`
 [approver] → `{approved: true}` / 404 · `POST /api/devices/requests/:id/deny` [approver] → 204 / 404 (`approver`: the paired Pages site on this PC and a connected full device on Portly's own page; each device carries `approvedBy`, the name of the PC that approved it, or null) ·
@@ -1940,7 +1940,7 @@ are never synced. A server-backend page offers once, in Settings -> Import & exp
 copy and then remove it (below, *This browser's old copy*). Pairing
 happens once, on the server's own page. Everything else, account sign-in, OAuth client setup, approving other PCs (§20)
 and the vault reset included, happens on the Pages site: there is one page. The server's own page forwards to the Pages
-site (keeping the query and hash, so the OAuth callback's `?oauth=` result arrives there) unless it is approving a
+site (keeping the query and hash, so the OAuth callback's `?oauth=` result arrives there, and adding `?stay`, §20) unless it is approving a
 pairing (`#/pair`), showing About (`#/settings/about`, where an update is started, §18), showing diagnostics
 (`#/settings/diagnostics`, §17: full diagnostics on this PC must open even when the Pages site or the connection to
 it is what is broken) or the Pages site can't be reached, when it serves the app as the offline
@@ -2577,6 +2577,16 @@ the paths. A device on Portly's own page, with its cookie, may also start an upd
 any PC (§4.1). The later items (design phase 4): the extension's server address, OAuth sign-in from other PCs, a passkey
 second factor.
 
+**Going to the main PC** (`PORTLY_STATIC_HUB`, unset by default; `docs/design/hub-redirect.md`). A Pages build with it
+(checked like a typed address; anything else fails the build → `__PORTLY_STATIC_HUB__`) sends a browser to the main PC's
+own page before the first render (`app/hubRedirect.ts`) when it has no pairing record, the route is the dashboard with
+no query, the page is not framed, and `<hub>/api/health` answers within 3 s (20 s while the local network prompt is
+open) as a Portly with `remote: true`.
+`?stay` keeps it on the site and is remembered until **Go to the main PC** (`#/connect`), as does disconnecting
+on the site; the server's own forward and the extension's New Tab add it, so the main PC does not become its own client that way. On the main PC's connect screen, `autoApprove` in the name
+suggestion makes the page ask by itself, once per tab, and never after **Disconnect this PC** until the user asks
+(`app/autoConnect.ts`).
+
 **Tailscale sign-in** (`PORTLY_REMOTE_LOGIN`, opt-in; ROADMAP B.11, `docs/design/one-sign-in.md`). With it set, a
 `POST /api/devices/requests` whose `Tailscale-User-Login` header, trimmed and lower-cased, equals the configured login is
 approved at once (`approvedVia: 'tailscale'`, kept on the request and the device), and the other PC's first poll connects
@@ -2642,7 +2652,7 @@ once. On another PC the site has no server of its own, so its panel offers **Use
    link brought (`#/connect?hub=<pc>.<tailnet>.ts.net`, from Settings → Devices; not contacted until **Connect** is
    pressed) or types it (Settings → Devices on the main PC shows it). A page cannot discover addresses. Only `https://<pc>.<tailnet>.ts.net` is
    accepted (`parseRemoteServerAddress`: https, no port, path or credentials, at least two labels before `.ts.net`),
-   matching the site's CSP; the public site itself names no PC or tailnet;
+   matching the site's CSP; the public site itself names no PC or tailnet unless built with `PORTLY_STATIC_HUB`;
 2. `GET <address>/api/health` must say Portly, this site's API version, an `instanceId` and `remote: true` (`false`:
    the proxy points at the main port; the page says to run `tailscale serve --bg 5758`); this request is also where
    the browser asks its local network permission;

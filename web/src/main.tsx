@@ -15,7 +15,7 @@ import { AppProviders, LOCAL_SERVER_QUERY_CACHE_KEY, createQueryClient, persistO
 import { queryKeysForSlices } from './app/staticStatus.ts';
 import { setRemoteClient, type Backend } from './capabilities.ts';
 import { recordClientEvent } from './diagnostics/clientLog.ts';
-import { HYBRID_ENABLED } from './localServer/config.ts';
+import { HUB_ORIGIN, HYBRID_ENABLED } from './localServer/config.ts';
 import { isFramed } from './localServer/page.ts';
 import { browserLocalStorage, browserSessionStorage, consumePairingReturn, createPairingStore, type PairingReturnResult } from './localServer/pairing.ts';
 import { applyPersistedTheme, firstPaintSnapshot } from './theme/persistedTheme.ts';
@@ -257,6 +257,22 @@ async function start(): Promise<void> {
     reloadOnMissingChunks();
     // Before anything reads this address's keys (the next decision already does).
     if (import.meta.env.BASE_URL !== '/') await migrateOldAddress();
+    // A browser without a login goes to the main PC the site was published with, if it answers.
+    if (pairingReturn === 'none') {
+      const [{ redirectToHub }, permission] = await Promise.all([import('./app/hubRedirect.ts'), import('./localServer/permission.ts')]);
+      const leaving = await redirectToHub({
+        hub: HUB_ORIGIN,
+        base: import.meta.env.BASE_URL,
+        location: window.location,
+        history: window.history,
+        local: browserLocalStorage(),
+        framed: isFramed(),
+        paired: createPairingStore(browserLocalStorage()).read() !== null,
+        fetch: (input, init) => window.fetch(input, init),
+        permission: () => permission.queryLoopbackPermission(undefined, permission.LOCAL_NETWORK_PERMISSION_NAMES),
+      });
+      if (leaving) return;
+    }
     // A page load that will stay on this browser's copy (hybrid mode off, framed, or the hints say
     // so: boot.ts decides from the same ones) fetches the in-browser backend's code alongside the
     // boot chunk rather than after it. Loading the module opens nothing; its failure is reported

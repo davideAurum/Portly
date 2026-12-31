@@ -197,6 +197,7 @@ export function register(app: Hono<AppEnv>, ctx: AppContext): void {
   app.get('/api/devices/requests/suggestion', enrollment(), async (c) => {
     const address = c.get('remoteClient') === true ? forwardedFor(c) : null;
     const body: DeviceNameSuggestionResponse = { label: address === null ? null : await peerNames.lookup(address) };
+    if (c.get('remoteClient') === true && isOwnersTailscaleLogin(c, config.remoteLogin)) body.autoApprove = true;
     return c.json(body);
   });
 

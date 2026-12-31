@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import { buildExtensionPackage, EXTENSION_PACKAGE, EXTENSION_PACKAGE_INFO } from './build/extensionPackage.ts';
-import { REMOTE_SERVER_CSP_SOURCE, parseLocalServerOrigin } from './src/localServer/origin.ts';
+import { REMOTE_SERVER_CSP_SOURCE, parseLocalServerOrigin, parseRemoteServerAddress } from './src/localServer/origin.ts';
 
 const webDir = path.dirname(fileURLToPath(import.meta.url));
 const rootPackage = JSON.parse(readFileSync(path.join(webDir, '..', 'package.json'), 'utf8')) as { version: string };
@@ -47,8 +47,8 @@ export const STATIC_MODE = 'static';
  * backend), GitHub's API (launch pad sync through a private repository), and DuckDuckGo's
  * favicon service used as `<img src>`. In hybrid mode `connect-src` also
  * allows the Portly server on this PC (`localServer`) and Portly on another PC through its
- * Tailscale Serve address (`https://*.ts.net`: the site names no PC or tailnet, each browser is
- * told the address once, ARCHITECTURE §20); their images reach the page as
+ * Tailscale Serve address (`https://*.ts.net`: the CSP names no PC or tailnet; a browser is told the
+ * address once, or the site is built with it, `PORTLY_STATIC_HUB`, ARCHITECTURE §20); their images reach the page as
  * `blob:`/`data:` URLs, which `img-src` already allows. `frame-ancestors` cannot be expressed in a
  * meta tag.
  */
@@ -131,6 +131,14 @@ function staticSetupScript(): Plugin {
   };
 }
 
+/** `PORTLY_STATIC_HUB`, checked like an address typed on the connect page; a bad value fails the build. */
+function staticHub(raw: string | undefined): string {
+  if (raw === undefined || raw.trim() === '') return '';
+  const origin = parseRemoteServerAddress(raw);
+  if (origin === null) throw new Error(`PORTLY_STATIC_HUB must be an https://<pc>.<tailnet>.ts.net address (got "${raw}")`);
+  return origin;
+}
+
 // §10.1: /api is proxied to the Portly server with changeOrigin: false (the Host header stays
 // `localhost:<vite port>`, which the server allowlists in dev). Never set server.host or cors.
 export default defineConfig(({ mode }) => {
@@ -140,6 +148,10 @@ export default defineConfig(({ mode }) => {
   // default http://127.0.0.1:5757, `off` disables it; loopback origins only, see
   // src/localServer/origin.ts). The server build never looks for another server: it is the server.
   const localServer = isStatic ? parseLocalServerOrigin(env.PORTLY_STATIC_SERVER) : '';
+  // The main PC a browser without a login is sent to (`PORTLY_STATIC_HUB`, unset by default).
+  const hub = isStatic ? staticHub(env.PORTLY_STATIC_HUB) : '';
+  // Without hybrid mode the CSP has no ts.net source, so the hub could never be asked.
+  if (hub !== '' && !localServer) throw new Error('PORTLY_STATIC_HUB needs hybrid mode (PORTLY_STATIC_SERVER must not be off)');
   return {
     root: webDir,
     base: isStatic ? staticBase(env) : '/',
@@ -150,6 +162,7 @@ export default defineConfig(({ mode }) => {
       __PORTLY_STATIC__: JSON.stringify(isStatic),
       // Origin of the Portly server on this PC the Pages build may use (hybrid mode); '' = off.
       __PORTLY_LOCAL_SERVER__: JSON.stringify(localServer),
+      __PORTLY_STATIC_HUB__: JSON.stringify(hub),
     },
     server: {
       port: vitePort,

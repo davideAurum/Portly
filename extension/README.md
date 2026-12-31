@@ -8,6 +8,9 @@ Installation: [docs/setup/extension.md](../docs/setup/extension.md). On a PC wit
 `scripts/get-extension.ps1` downloads it from the Pages site, where the static build publishes it
 as `portly-extension.zip` (this folder without `test/` and `tools/`).
 
+When the Portly on this PC names its Pages site, the tab opens it with `?stay`, so that a site
+published with a main PC's address does not send this PC there.
+
 ## Extension ID (pinned)
 
 ```

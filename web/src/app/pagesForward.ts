@@ -80,6 +80,8 @@ export async function forwardToPages(deps: PagesForwardDeps): Promise<PagesForwa
   } catch {
     return 'offline';
   }
-  location.replace(`${pagesUrl}${location.search}${location.hash}`);
+  // `stay`: a site published with a main PC's address must not send the main PC to itself (hubRedirect.ts).
+  const search = location.search === '' ? '?stay' : `${location.search}&stay`;
+  location.replace(`${pagesUrl}${search}${location.hash}`);
   return 'forwarded';
 }
