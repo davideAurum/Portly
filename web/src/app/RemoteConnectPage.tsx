@@ -3,7 +3,8 @@
  * to Portly on the main PC through its Tailscale address, so another PC uses the same site as the
  * main one (ARCHITECTURE §20; `localServer/remote.ts`).
  *
- * 1. The address, typed once per browser (prefilled with the last one it connected to): checked
+ * 1. The address: one this browser connected to before (listed with whether it answers), one a
+ *    link brought (`#/connect?hub=…`, not contacted until chosen) or one typed in. It is checked
  *    with `checkRemoteServer`, which also lets the browser ask for its local network permission.
  * 2. The connect screen (`ConnectPage`) with the main PC's requests: a name, a code to compare,
  *    the wait for Approve on the main PC. Approved, the connection is saved and the page reloads
@@ -12,13 +13,15 @@
  * A browser already paired with Portly on this PC, or already connected, is told so instead: one
  * server per browser.
  */
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ArrowLeft, Globe, Link2, Monitor } from 'lucide-react';
+import { forgetHub, hubFromHash, readHubs } from '../localServer/hubs.ts';
 import { useLocalServer } from '../localServer/store.ts';
 import { REMOTE_SERVER_HOST_SUFFIX, parseRemoteServerAddress } from '../localServer/origin.ts';
-import { browserLocalStorage, browserSessionStorage, readItem, type StorageLike } from '../localServer/pairing.ts';
-import { checkRemoteServer, createRemoteConnectClient, remoteAddressKey, type RemoteCheckResult } from '../localServer/remote.ts';
+import { browserLocalStorage, browserSessionStorage, type StorageLike } from '../localServer/pairing.ts';
+import { checkRemoteServer, createRemoteConnectClient, type RemoteCheckResult } from '../localServer/remote.ts';
 import type { FetchLike } from '../localServer/probe.ts';
+import { Badge } from '../ui/Badge.tsx';
 import { Banner } from '../ui/Banner.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Field } from '../ui/Field.tsx';
@@ -59,8 +62,35 @@ export function RemoteConnectPage({ fetch: fetchImpl, local, session, now, reloa
   const localStorage = local === undefined ? browserLocalStorage() : local;
   const sessionStorage = session === undefined ? browserSessionStorage() : session;
   const doFetch = useMemo<FetchLike>(() => fetchImpl ?? ((input, init) => fetch(input, init)), [fetchImpl]);
-  const [address, setAddress] = useState(() => readItem(localStorage, remoteAddressKey()) ?? '');
+  const [address, setAddress] = useState('');
   const [stage, setStage] = useState<Stage>({ kind: 'address', error: null });
+  const [known, setKnown] = useState(() => readHubs(localStorage));
+  const [statuses, setStatuses] = useState<Readonly<Record<string, RemoteCheckResult['kind']>>>({});
+  const [linked, setLinked] = useState(() => hubFromHash(window.location.hash));
+
+  useEffect(() => {
+    const read = () => setLinked(hubFromHash(window.location.hash));
+    window.addEventListener('hashchange', read);
+    return () => window.removeEventListener('hashchange', read);
+  }, []);
+
+  // Only addresses this browser has used are asked by themselves: a link's waits for Connect.
+  const canCheck = state.status !== 'disabled' && state.status !== 'framed' && !state.paired;
+  useEffect(() => {
+    if (!canCheck) return undefined;
+    const controller = new AbortController();
+    for (const origin of readHubs(localStorage)) {
+      checkRemoteServer(origin, { fetch: doFetch, signal: controller.signal }).then(
+        (result) => setStatuses((all) => ({ ...all, [origin]: result.kind })),
+        () => {
+          if (!controller.signal.aborted) setStatuses((all) => ({ ...all, [origin]: 'unreachable' }));
+        },
+      );
+    }
+    return () => controller.abort();
+    // Once per visit: storage is per page, and forgetting a row needs no new checks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canCheck, doFetch]);
 
   const client = useMemo(
     () =>
@@ -111,13 +141,7 @@ export function RemoteConnectPage({ fetch: fetchImpl, local, session, now, reloa
     return <ConnectPage client={client} reload={reload} pollMs={pollMs} onBack={() => setStage({ kind: 'address', error: null })} />;
   }
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    const origin = parseRemoteServerAddress(address);
-    if (origin === null) {
-      setStage({ kind: 'address', error: `Enter the address Settings → Devices shows on the main PC, like https://<pc>.<tailnet>${REMOTE_SERVER_HOST_SUFFIX}.` });
-      return;
-    }
+  const connect = async (origin: string) => {
     setStage({ kind: 'checking' });
     let result: RemoteCheckResult;
     try {
@@ -129,22 +153,73 @@ export function RemoteConnectPage({ fetch: fetchImpl, local, session, now, reloa
     else setStage({ kind: 'address', error: CHECK_MESSAGES[result.kind] });
   };
 
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const origin = parseRemoteServerAddress(address);
+    if (origin === null) {
+      setStage({ kind: 'address', error: `Enter the address Settings → Devices shows on the main PC, like https://<pc>.<tailnet>${REMOTE_SERVER_HOST_SUFFIX}.` });
+      return;
+    }
+    void connect(origin);
+  };
+
   const checking = stage.kind === 'checking';
+  const rows = linked !== null && !known.includes(linked) ? [linked, ...known] : known;
   return (
     <ConnectPanel icon={Globe} title="Connect to Portly on your main PC">
       <p className={styles.text}>
-        Portly runs on one PC, the main PC. This PC can use it through this same site: enter the main PC’s Tailscale address once, then
-        approve this browser on the main PC. Nothing of Portly needs to be installed here, but Tailscale does, signed in to the same tailnet.
+        Portly runs on one PC, the main PC. This PC can use it through this same site: {rows.length === 0 ? 'enter' : 'choose'} the main
+        PC’s Tailscale address, then approve this browser on the main PC. Nothing of Portly needs to be installed here, but Tailscale does, signed in to the same tailnet.
       </p>
-      <form onSubmit={(event) => void submit(event)} className={styles.form}>
-        <Field label="Address of Portly on the main PC" help="Settings → Devices on the main PC shows it.">
+      {rows.length > 0 ? (
+        <ul className={styles.hubs} aria-label="Addresses you can connect to">
+          {rows.map((origin) => {
+            const host = new URL(origin).hostname;
+            const saved = known.includes(origin);
+            return (
+              <li key={origin} className={styles.hub}>
+                <span className={styles.hubName}>
+                  <code className={styles.code}>{host}</code>
+                  <Badge tone={saved && statuses[origin] === 'ok' ? 'success' : saved && statuses[origin] !== undefined ? 'warning' : 'neutral'}>
+                    {saved ? hubStatus(statuses[origin]) : 'From your link'}
+                  </Badge>
+                </span>
+                {saved ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Forget ${host}`}
+                    disabled={checking}
+                    onClick={() => {
+                      forgetHub(localStorage, origin);
+                      setKnown(readHubs(localStorage));
+                    }}
+                  >
+                    Forget
+                  </Button>
+                ) : null}
+                <Button size="sm" variant="primary" icon={Link2} aria-label={`Connect to ${host}`} disabled={checking} onClick={() => void connect(origin)}>
+                  Connect
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+      {linked !== null && !known.includes(linked) ? (
+        <p className={styles.text}>
+          Connect to the address from your link only if it is <strong>your own main PC</strong>: whoever runs it would serve what this browser shows as Portly.
+        </p>
+      ) : null}
+      <form onSubmit={submit} className={styles.form}>
+        <Field label={rows.length === 0 ? 'Address of Portly on the main PC' : 'Another address'} help="Settings → Devices on the main PC shows it.">
           <Input
             value={address}
             placeholder={`https://<pc>.<tailnet>${REMOTE_SERVER_HOST_SUFFIX}`}
             inputMode="url"
             autoComplete="off"
             spellCheck={false}
-            autoFocus
+            autoFocus={rows.length === 0}
             onChange={(event) => setAddress(event.currentTarget.value)}
             required
           />
@@ -166,6 +241,13 @@ export function RemoteConnectPage({ fetch: fetchImpl, local, session, now, reloa
       </form>
     </ConnectPanel>
   );
+}
+
+/** What a remembered address said when the page asked. */
+function hubStatus(kind: RemoteCheckResult['kind'] | undefined): string {
+  if (kind === undefined) return 'Checking';
+  if (kind === 'ok') return 'Answering';
+  return kind === 'unreachable' ? 'Not reachable' : 'Needs attention';
 }
 
 function HomeButton({ variant = 'secondary' }: { variant?: 'secondary' | 'ghost' }) {

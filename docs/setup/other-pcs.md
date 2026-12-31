@@ -123,9 +123,11 @@ Portly accepts the site.
    `https://<user>.github.io/`). With nothing of Portly on this PC, its footer says **Browser
    only**.
 2. Click that status in the footer and choose **Use Portly on another PC** (or open
-   `https://<user>.github.io/#/connect`). Type the main PC's Tailscale address, such as
+   `https://<user>.github.io/#/connect`). The page lists the main PCs this browser has connected to,
+   with whether each answers. For a new one, type the main PC's Tailscale address, such as
    `https://<pc>.<tailnet>.ts.net` (Settings → Devices on the main PC shows it), and choose
-   **Continue**. If the browser asks whether the site may reach devices on your network, choose
+   **Continue**. Or, to skip the typing, on the main PC choose **Copy** beside **Link for another PC**
+   in Settings → Devices, open that link on this PC and choose **Connect**. If the browser asks whether the site may reach devices on your network, choose
    **Allow**. The browser remembers the address for next time.
 3. Give the PC a name and choose **Ask to connect**, then approve it on the main PC (steps 3 and 4
    below). The page then reloads and uses the main PC's Portly.

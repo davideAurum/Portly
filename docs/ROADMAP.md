@@ -109,6 +109,7 @@
 | The kept device location and **Update my location** with a real browser permission prompt (*Allow this time*, then a new tab; a dismissed prompt on Update), and the button on a widget with its header hidden or at the smallest size; only tests with fakes, and the built site in the desktop app's browser pane with a faked position | this commit, 2026-12-23 | the owner's next use of the weather widget | not yet |
 | The updated `node-html-parser` (9.0.22) on real bookmark files, feeds and calendar descriptions, and the provider check with real accounts for 0.2.0-alpha.14; only tests and a made-up bookmark file | this commit, 2026-12-23 | the next `portly update` and use of those widgets | not yet |
 | The vite development server (`npm run dev`) on vite 8.4.4 | this commit, 2026-12-23 | the next time it is used | not yet |
+| The connect page's list of known main PCs between two real PCs: **Answering** against the real main PC, **Link for another PC** copied from Settings → Devices in a real browser and opened on a second PC, then connecting from it; only tests with fakes ran, and the list was seen in a local build with made-up addresses | connect page hub list, 2026-12-31 | the owner, after the next release and Pages publish | not yet |
 
 ## Before this plan
 

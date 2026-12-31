@@ -3,7 +3,8 @@
  * use this Portly through the reverse proxy on the main PC. Three cards:
  *
  * - *Other PCs*: the address they use (`PORTLY_REMOTE_ORIGIN`) and the port the proxy must point
- *   at, or how to set them up;
+ *   at, or how to set them up; with the Pages site's address also known, a link that fills the
+ *   address into that site's connect page on a new PC;
  * - *Waiting for approval*: each request with the name the other PC gave itself, its browser, the
  *   code to compare with that PC's screen, and **Approve** / **Deny**. Approving works on the main
  *   PC (Portly's own page or the paired Pages site) and on a connected PC's own Portly page (the main
@@ -25,15 +26,19 @@
 import { useState, type ReactNode } from 'react';
 import { Check, Laptop, MonitorSmartphone, Smartphone, Trash2, X } from 'lucide-react';
 import type { DeviceRequestSummary, DeviceSummary } from '@portly/shared';
+import { usePairings } from '../../api/pairing.ts';
 import { useApproveDevice, useDenyDevice, useDevices, useDisconnectDevice, useRevokeDevice } from '../../api/devices.ts';
 import { getCapabilities } from '../../capabilities.ts';
+import { hubLink } from '../../localServer/hubs.ts';
 import { Badge } from '../../ui/Badge.tsx';
 import { Banner } from '../../ui/Banner.tsx';
 import { Button } from '../../ui/Button.tsx';
+import { CopyField } from '../../ui/CopyField.tsx';
 import { ConfirmDialog } from '../../ui/Dialog.tsx';
 import { EmptyState } from '../../ui/EmptyState.tsx';
 import { ErrorState } from '../../ui/ErrorState.tsx';
 import { ExternalLink } from '../../ui/ExternalLink.tsx';
+import { Field } from '../../ui/Field.tsx';
 import { RelativeTime } from '../../ui/RelativeTime.tsx';
 import { FactList, SettingsCard } from '../../ui/Section.tsx';
 import { SkeletonList } from '../../ui/Skeleton.tsx';
@@ -153,6 +158,12 @@ function DevicesOnServer() {
         ) : (
           <>
             <FactList items={[{ label: 'Address for other PCs', value: <ExternalLink href={data.remoteOrigin}>{data.remoteOrigin}</ExternalLink> }]} />
+            {/* The Pages site is the one showing this; Portly's own page has to ask which it is (the main PC only). */}
+            {caps.pagesBuild ? (
+              <HubLink pagesUrl={`${window.location.origin}${window.location.pathname}`} remoteOrigin={data.remoteOrigin} />
+            ) : !caps.remoteClient ? (
+              <OwnPageHubLink remoteOrigin={data.remoteOrigin} />
+            ) : null}
             {data.tailscaleSignIn ? (
               <p className={styles.intro}>
                 Tailscale sign-in is on: a device signed in to Tailscale as you connects without approval and shows up under Connected PCs
@@ -225,6 +236,22 @@ function DevicesOnServer() {
       ) : null}
     </div>
   );
+}
+
+/** A link that opens the Pages site's connect page with this address listed. */
+function HubLink({ pagesUrl, remoteOrigin }: { pagesUrl: string | null; remoteOrigin: string }) {
+  const link = hubLink(pagesUrl, remoteOrigin);
+  if (link === null) return null;
+  return (
+    <Field label="Link for another PC" help="Open it on the other PC: the Pages site then lists this address. You still approve that PC here.">
+      <CopyField value={link} label="Link" />
+    </Field>
+  );
+}
+
+function OwnPageHubLink({ remoteOrigin }: { remoteOrigin: string }) {
+  const pairings = usePairings();
+  return <HubLink pagesUrl={pairings.data?.pagesUrl ?? null} remoteOrigin={remoteOrigin} />;
 }
 
 function RequestRow({ request, canDecide, fromOtherPc }: { request: DeviceRequestSummary; canDecide: boolean; fromOtherPc: boolean }) {

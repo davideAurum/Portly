@@ -2144,7 +2144,8 @@ needs nothing more for them (`blob:` and `data:`, §4.3); `connect-src` gains th
 | Where | Key | Content |
 | --- | --- | --- |
 | localStorage | `portly:pairing:<base>` | `{token, instanceId, pairedAt}`; for Portly on another PC `{token, instanceId, pairedAt, remoteOrigin}`, `token` being its device secret and `remoteOrigin` an address the connect page accepts (`https://<pc>.<tailnet>.ts.net`, else the record is ignored) |
-| localStorage | `portly:remote-address:<base>` | the last address this browser connected to (prefills the connect page; not a secret) |
+| localStorage | `portly:remote-addresses:<base>` | up to five addresses this browser has connected to, newest first, listed on the connect page (JSON array; not a secret) |
+| localStorage | `portly:remote-address:<base>` | the one address older versions kept; the list above starts from it |
 | sessionStorage | `portly:remote-enroll` | `{origin, secret}` of the request this tab waits on at the connect page (one per tab, gone once it ends) |
 | localStorage | `portly:backend-mode:<base>` | `lastMode`: the backend the last decision chose |
 | localStorage | `portly:server-seen:<base>` | `lastServerSeenAt` (epoch ms) |
@@ -2637,7 +2638,9 @@ on another PC", §4.2 remote Pages branch). With `PORTLY_PAGES_URL` set as well,
 the Pages site: the main PC through hybrid mode, any other PC by connecting the site to the main PC's Serve address
 once. On another PC the site has no server of its own, so its panel offers **Use Portly on another PC**, which opens
 `#/connect`:
-1. the user types the address (Settings → Devices on the main PC shows it); only `https://<pc>.<tailnet>.ts.net` is
+1. the user picks an address the browser has connected to before (the page asks each whether it answers), one a
+   link brought (`#/connect?hub=<pc>.<tailnet>.ts.net`, from Settings → Devices; not contacted until **Connect** is
+   pressed) or types it (Settings → Devices on the main PC shows it). A page cannot discover addresses. Only `https://<pc>.<tailnet>.ts.net` is
    accepted (`parseRemoteServerAddress`: https, no port, path or credentials, at least two labels before `.ts.net`),
    matching the site's CSP; the public site itself names no PC or tailnet;
 2. `GET <address>/api/health` must say Portly, this site's API version, an `instanceId` and `remote: true` (`false`:

@@ -174,3 +174,30 @@
   color: var(--pt-text);
   overflow-wrap: anywhere;
 }
+
+/* The connect page's known main PCs. */
+.hubs {
+  display: grid;
+  gap: var(--pt-space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.hub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pt-space-2);
+  padding: var(--pt-space-2) var(--pt-space-3);
+  border: 1px solid var(--pt-border);
+  border-radius: var(--pt-radius-md);
+}
+
+.hubName {
+  display: flex;
+  flex: 1 1 220px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pt-space-2);
+  min-width: 0;
+}

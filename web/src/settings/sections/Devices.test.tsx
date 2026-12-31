@@ -60,6 +60,40 @@ describe('Devices settings', () => {
     await waitFor(() => expect(t.requestsTo('GET /api/devices').length).toBeGreaterThanOrEqual(2));
   });
 
+  it('offers a link that hands the address to another PC', async () => {
+    renderWithProviders(<DevicesSettings />, {
+      apiMocks: {
+        'GET /api/devices': () => devices({ remoteOrigin: 'https://desk.tail1234.ts.net' }),
+        'GET /api/pairings': { pagesUrl: 'https://site.example/portly/', instanceId: 'instance-A', pairings: [] },
+      },
+    });
+    expect(await screen.findByRole('textbox', { name: 'Link for another PC' })).toHaveValue(
+      'https://site.example/portly/#/connect?hub=desk.tail1234.ts.net',
+    );
+  });
+
+  it('builds the link from the Pages site showing it, on a connected PC too, without asking about pairings', async () => {
+    setCapabilitiesForTests(capabilitiesFor(true, 'server', true));
+    const t = renderWithProviders(<DevicesSettings />, {
+      apiMocks: { 'GET /api/devices': () => devices({ remoteOrigin: 'https://desk.tail1234.ts.net' }) },
+    });
+    expect(await screen.findByRole('textbox', { name: 'Link for another PC' })).toHaveValue(
+      `${window.location.origin}${window.location.pathname}#/connect?hub=desk.tail1234.ts.net`,
+    );
+    expect(t.requestsTo('GET /api/pairings')).toHaveLength(0);
+  });
+
+  it('offers no link without a Pages site', async () => {
+    const t = renderWithProviders(<DevicesSettings />, {
+      apiMocks: {
+        'GET /api/devices': () => devices({ remoteOrigin: 'https://desk.tail1234.ts.net' }),
+        'GET /api/pairings': { pagesUrl: null, instanceId: 'instance-A', pairings: [] },
+      },
+    });
+    await waitFor(() => expect(t.requestsTo('GET /api/pairings')).toHaveLength(1));
+    expect(screen.queryByRole('textbox', { name: 'Link for another PC' })).not.toBeInTheDocument();
+  });
+
   it('says when Tailscale sign-in is on and marks the PCs that got in that way', async () => {
     const [laptop, desk] = devices().devices;
     if (laptop === undefined || desk === undefined) throw new Error('fixture');

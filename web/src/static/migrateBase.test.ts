@@ -1,7 +1,7 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it, vi } from 'vitest';
 import { hybridStorageKeys, type StorageLike } from '../localServer/pairing.ts';
-import { remoteAddressKey } from '../localServer/remote.ts';
+import { remoteAddressKey } from '../localServer/hubs.ts';
 import { baseMigratedKey, migrateLegacyBase } from './migrateBase.ts';
 import { IndexedDbStorage } from './storage/idb.ts';
 
