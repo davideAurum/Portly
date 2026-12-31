@@ -8,7 +8,8 @@ import { isApiError } from '../api/client.ts';
 import { INSTANCE, START, healthBody, jsonResponse, memoryStorage } from './__fixtures__/fakes.ts';
 import { REMOTE_SERVER_CSP_SOURCE, parseRemoteServerAddress } from './origin.ts';
 import { createPairingStore } from './pairing.ts';
-import { REMOTE_ENROLL_KEY, checkRemoteServer, createRemoteConnectClient, remoteAddressKey } from './remote.ts';
+import { REMOTE_ENROLL_KEY, checkRemoteServer, createRemoteConnectClient } from './remote.ts';
+import { readHubs } from './hubs.ts';
 import type { FetchLike } from './probe.ts';
 
 const REMOTE = 'https://desk.tail1234.ts.net';
@@ -124,7 +125,7 @@ describe('createRemoteConnectClient', () => {
     expect(s.store.lastServerSeenAt()).toBe(START);
     expect(s.store.lastMode()).toBeNull();
     expect(s.session.getItem(REMOTE_ENROLL_KEY)).toBeNull();
-    expect(s.local.getItem(remoteAddressKey('/'))).toBe(REMOTE);
+    expect(readHubs(s.local, '/')).toEqual([REMOTE]);
   });
 
   it('forgets a request the server no longer knows, or one that ended', async () => {

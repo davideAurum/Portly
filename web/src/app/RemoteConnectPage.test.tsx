@@ -3,12 +3,13 @@
  * used), then the connect screen against that address, ending in a saved connection and a reload;
  * a browser that already uses a Portly is told so instead.
  */
-import { screen } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PORTLY_API_VERSION } from '@portly/shared';
 import { capabilitiesFor, setCapabilitiesForTests } from '../capabilities.ts';
 import { memoryStorage } from '../localServer/__fixtures__/fakes.ts';
+import { hubsKey, readHubs, rememberHub } from '../localServer/hubs.ts';
 import { createPairingStore } from '../localServer/pairing.ts';
 import type { FetchLike } from '../localServer/probe.ts';
 import { setLocalServerController } from '../localServer/store.ts';
@@ -45,6 +46,10 @@ const health = (overrides: Record<string, unknown> = {}) =>
   json({ ok: true, version: '0.2.0', vault: 'ready', app: 'portly', apiVersion: PORTLY_API_VERSION, instanceId: 'instance-A', remote: true, ...overrides });
 
 describe('RemoteConnectPage', () => {
+  afterEach(() => {
+    window.location.hash = '';
+  });
+
   it('checks the address, asks to connect, waits for approval, saves the connection and reloads', async () => {
     setCapabilitiesForTests(capabilitiesFor(true, 'browser'));
     plug({});
@@ -111,5 +116,75 @@ describe('RemoteConnectPage', () => {
     renderWithProviders(<RemoteConnectPage local={memoryStorage()} session={memoryStorage()} />);
     expect(screen.getByRole('heading', { name: 'Already connected' })).toBeInTheDocument();
     expect(screen.getByText('desk.tail1234.ts.net')).toBeInTheDocument();
+  });
+
+  describe('known addresses', () => {
+    const OLD = 'https://old.tail1234.ts.net';
+    const answering = () =>
+      vi.fn<FetchLike>(async (url) => {
+        if (url === `${REMOTE}/api/health`) return health();
+        if (url.startsWith(OLD)) throw new TypeError('offline');
+        return json({ error: { code: 'not_found', message: 'x' } }, 404);
+      });
+
+    function open(fetch: FetchLike, local = memoryStorage()) {
+      setCapabilitiesForTests(capabilitiesFor(true, 'browser'));
+      plug({});
+      renderWithProviders(<RemoteConnectPage fetch={fetch} local={local} session={memoryStorage()} />);
+      return local;
+    }
+
+    it('lists them with whether they answer, and connects to one', async () => {
+      const local = memoryStorage();
+      rememberHub(local, OLD);
+      rememberHub(local, REMOTE);
+      const user = userEvent.setup();
+      open(answering(), local);
+      const list = screen.getByRole('list', { name: 'Addresses you can connect to' });
+      const [first, second] = within(list).getAllByRole('listitem');
+      expect(await within(first!).findByText('Answering')).toBeInTheDocument();
+      expect(await within(second!).findByText('Not reachable')).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: 'Another address' })).toHaveValue('');
+      await user.click(within(first!).getByRole('button', { name: 'Connect to desk.tail1234.ts.net' }));
+      expect(await screen.findByRole('textbox', { name: 'Name of this PC' })).toBeInTheDocument();
+    });
+
+    it('forgets one', async () => {
+      const local = memoryStorage();
+      rememberHub(local, OLD);
+      const user = userEvent.setup();
+      open(answering(), local);
+      await user.click(screen.getByRole('button', { name: 'Forget old.tail1234.ts.net' }));
+      expect(screen.queryByRole('list', { name: 'Addresses you can connect to' })).not.toBeInTheDocument();
+      expect(readHubs(local)).toEqual([]);
+    });
+
+    it('lists the address a link names without contacting it', async () => {
+      window.location.hash = '#/connect?hub=desk.tail1234.ts.net';
+      const fetch = answering();
+      const user = userEvent.setup();
+      open(fetch);
+      expect(screen.getByText('From your link')).toBeInTheDocument();
+      expect(screen.getByText('your own main PC')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Forget/ })).not.toBeInTheDocument();
+      expect(fetch).not.toHaveBeenCalled();
+      await user.click(screen.getByRole('button', { name: 'Connect to desk.tail1234.ts.net' }));
+      expect(await screen.findByRole('textbox', { name: 'Name of this PC' })).toBeInTheDocument();
+    });
+
+    it('picks up a link opened while the page is showing, and ignores one it would not accept', async () => {
+      const fetch = answering();
+      const local = memoryStorage();
+      local.setItem(hubsKey(), '["https://evil.example"]');
+      window.location.hash = '#/connect?hub=evil.example';
+      open(fetch, local);
+      expect(screen.queryByRole('list', { name: 'Addresses you can connect to' })).not.toBeInTheDocument();
+      act(() => {
+        window.location.hash = '#/connect?hub=desk.tail1234.ts.net';
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      });
+      expect(await screen.findByText('From your link')).toBeInTheDocument();
+      expect(fetch).not.toHaveBeenCalled();
+    });
   });
 });

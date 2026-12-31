@@ -13,8 +13,8 @@ reloads the page. Guide: [docs/setup/pages-local-server.md](../../../docs/setup/
 ## Moving from `/` to `/portly/`
 
 `migrateBase.ts` runs once per browser on the first visit to a build whose base is not `/`. Both
-addresses share one origin, so it copies the pairing and backend hints, the saved address of another
-PC and the diagnostics log (localStorage), and the browser copy (IndexedDB `portly-static:/`, which
+addresses share one origin, so it copies the pairing and backend hints, the saved addresses of other
+PCs and the diagnostics log (localStorage), and the browser copy (IndexedDB `portly-static:/`, which
 holds the browser-only sign-ins) to the new base. It never replaces data the new address already
 holds, never creates the old database, deletes the old keys and database once the copy went through, and sets the marker
 `portly:base-migrated:<base>` only when everything went through, so a failed run is tried again.

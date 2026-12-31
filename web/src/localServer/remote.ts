@@ -31,6 +31,7 @@ import {
 } from '@portly/shared';
 import { z } from 'zod';
 import { ApiError } from '../api/client.ts';
+import { rememberHub } from './hubs.ts';
 import { createPairingStore, readItem, removeItem, saveRemoteConnection, writeItem, type StorageLike } from './pairing.ts';
 import { REMOTE_REQUEST_INIT, probeHealth, type FetchLike, type LoopbackRequestInit } from './probe.ts';
 
@@ -42,11 +43,6 @@ const PendingReader = z.object({ origin: z.string(), secret: DeviceSecretSchema 
 
 /** sessionStorage: the request this tab is waiting on (`{origin, secret}`), so a reload picks it up. */
 export const REMOTE_ENROLL_KEY = 'portly:remote-enroll';
-
-/** localStorage key of the last address this browser connected to (prefills the form; not a secret). */
-export function remoteAddressKey(base: string = import.meta.env.BASE_URL): string {
-  return `portly:remote-address:${base}`;
-}
 
 export type RemoteCheckResult =
   /** Portly on another PC answered, as another PC's request. */
@@ -159,7 +155,7 @@ export function createRemoteConnectClient(env: RemoteConnectEnv): ConnectClient 
       if (!saveRemoteConnection(store, { origin: env.origin, secret: device.data, instanceId: env.instanceId }, env.now())) {
         throw new ApiError(0, 'internal', 'This browser could not save the connection (its site data may be blocked). Allow this site to keep data, then ask again.');
       }
-      writeItem(env.local, remoteAddressKey(env.base), env.origin);
+      rememberHub(env.local, env.origin, env.base);
       return answer;
     },
     async create(label, signal) {

@@ -4,7 +4,7 @@
  * stored, but every key and the IndexedDB database are named after the build's base path, so the
  * new address starts empty. This copies, once per browser:
  * - the pairing with Portly on this PC and the backend hints (`portly:pairing:`, `backend-mode:`,
- *   `server-seen:`), and the last address of another PC (`portly:remote-address:`), from
+ *   `server-seen:`), and the addresses of other PCs (`portly:remote-address:` and `remote-addresses:`), from
  *   localStorage;
  * - the copy kept in the browser (database `portly-static:/`: settings, launch pad, uploads and the
  *   browser-only sign-ins), into `portly-static:/portly/` - only while the new database is empty,
@@ -15,7 +15,7 @@
  * tried again on the next page load (the old data is deleted only after the copy succeeded).
  */
 import { clientEventsStorageKey } from '../diagnostics/clientLog.ts';
-import { remoteAddressKey } from '../localServer/remote.ts';
+import { hubsKey, remoteAddressKey } from '../localServer/hubs.ts';
 import { hybridStorageKeys, readItem, writeItem, type StorageLike } from '../localServer/pairing.ts';
 import { IndexedDbStorage } from './storage/idb.ts';
 import type { StoredBlob } from './storage/types.ts';
@@ -45,6 +45,7 @@ export function migratedLocalKeys(base: string): Array<[string, string]> {
     [from.mode, to.mode],
     [from.seen, to.seen],
     [remoteAddressKey(LEGACY_BASE), remoteAddressKey(base)],
+    [hubsKey(LEGACY_BASE), hubsKey(base)],
     [clientEventsStorageKey(true, LEGACY_BASE), clientEventsStorageKey(true, base)],
   ];
 }
